@@ -49,3 +49,37 @@ def test_the_frame_record_lists_every_table_with_the_frame_rows(make_client, tmp
         limbs = {row["limb"]: row for row in tables["limb movement"]["rows"]}
         assert tables["limb movement"]["database"] == "computed" and limbs["right_leg"]["moving"] is False
         assert client.get("/api/videos/nope/frame-record", params={"t": 1}).status_code == 404
+
+
+@needs_ffmpeg
+def test_raw_editing_of_rows_and_pictures(make_client, tmp_path):
+    import io
+
+    from PIL import Image
+
+    with make_client([ARABESQUE] * 100, analyse_videos=True) as client:
+        video = upload(client, make_video(tmp_path / "class.mp4", sound=False))
+        assert wait_until_analysed(client, video["id"])["analysis"]["status"] == "done"
+        edit = {"table": "videos", "key": {"id": video["id"]}, "column": "duration", "value": 9.5}
+        assert client.patch("/api/database/rows", json=edit).json()["duration"] == 9.5
+        assert client.get(f"/api/videos/{video['id']}").json()["duration"] == 9.5
+        assert client.patch("/api/database/rows", json={**edit, "column": "id", "value": "x"}).status_code == 422
+        assert client.patch("/api/database/rows", json={**edit, "key": {"id": "nope"}}).status_code == 404
+        record = client.get(f"/api/videos/{video['id']}/frame-record", params={"t": 0.5}).json()
+        assert next(s for s in record["sections"] if s["table"] == "video_keypoints")["key"] == [
+            "media_key",
+            "source_time",
+        ]
+        key = next(
+            r["key"]
+            for s in record["sections"]
+            if s["table"] == "pictures"
+            for r in s["rows"]
+            if r["key"].endswith(".jpg")
+        )
+        buffer = io.BytesIO()
+        Image.new("RGB", (16, 16), "red").save(buffer, format="JPEG")
+        assert client.put("/api/database/pictures", params={"key": key}, content=buffer.getvalue()).status_code == 200
+        assert client.get(record["picture_url"]).content == buffer.getvalue()
+        assert client.put("/api/database/pictures", params={"key": key}, content=b"text").status_code == 422
+        assert client.put("/api/database/pictures", params={"key": "analyses/x.json"}, content=b"{}").status_code == 422

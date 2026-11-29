@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
-from multivision_db import RecordNotFoundError
+from multivision_db import EditError, RecordNotFoundError
 from multivision_db.notes import MAX_NOTE_CHARACTERS, VideoNotes
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.dependencies import Library
@@ -308,3 +310,39 @@ def frame_record(
     (database file, table, query, rows), from the video's row to the frame's keypoints,
     corrections, notes, caption tags, snapshots and limb movement."""
     return frame_record_of(request.app.state.frame_records, video_id, t)
+
+
+# --- raw editing of the stored data (the frame record's "raw editing") ------------------------
+class RowEdit(BaseModel):
+    table: str = Field(min_length=1, max_length=64)
+    key: dict = Field(description="The row's primary key: column → value")
+    column: str = Field(min_length=1, max_length=64)
+    value: object = Field(None, description="The new value (null for NULL; lists and objects are stored as JSON)")
+
+
+@router.patch("/api/database/rows")
+def edit_row(edit: RowEdit, request: Request) -> dict:
+    """Write one value as given (no app rule applied): the row as stored after."""
+    try:
+        return request.app.state.db.rows.update(edit.table, edit.key, edit.column, edit.value)
+    except EditError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@router.put("/api/database/pictures")
+async def replace_picture(
+    request: Request, key: Annotated[str, Query(pattern=r"^frames/[^/]+/[^/]+/\d+\.jpg$")]
+) -> dict:
+    """Replace an analysed frame's picture (a JPEG) in the picture store."""
+    pictures = request.app.state.pictures
+    if pictures.get(key) is None:
+        raise RecordNotFoundError(f"no picture {key!r}")
+    data = await request.body()
+    try:
+        with Image.open(io.BytesIO(data)) as picture:
+            if picture.format != "JPEG":
+                raise HTTPException(status_code=422, detail="the picture must be a JPEG")
+    except (UnidentifiedImageError, OSError) as error:
+        raise HTTPException(status_code=422, detail="this is not a picture") from error
+    pictures.put(key, data)
+    return {"key": key, "size": len(data)}

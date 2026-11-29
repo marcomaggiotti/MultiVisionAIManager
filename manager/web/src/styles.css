@@ -572,3 +572,7 @@ pre.architecture { font-size: 11px; line-height: 1.45; overflow-x: auto; backgro
 .db-editing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
 .db-editing input, .db-editing textarea { flex: 1; min-width: 200px; font-size: 12px; }
 .db-number { width: 78px; padding: 1px 4px; font-size: 11px; }
+.db-raw-switch { display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; }
+.db-raw-switch.on { border-color: #ffb020; color: #ffb020; }
+.db-raw-warning { padding: 8px 12px; border-radius: 8px; border: 1px solid #ffb020; background: rgba(255, 176, 32, .08); }
+.db-replace { display: inline-flex; gap: 8px; align-items: center; margin-top: 6px; cursor: pointer; }

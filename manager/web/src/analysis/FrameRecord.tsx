@@ -9,7 +9,7 @@ import { download } from "../live/keypointData";
 import { saveAdjustment } from "../live/adjustments";
 
 /** One table's rows for the frame, as the server read them (see app/media/frame_record.py). */
-type Section = { database: string; table: string; holds: string; query: string; rows: Record<string, unknown>[] };
+type Section = { database: string; table: string; holds: string; query: string; rows: Record<string, unknown>[]; key: string[] };
 type Record_ = {
   video: LibraryVideo; seconds: number; index: number | null; run: string | null; picture_url: string | null;
   databases: { main: string; pictures: string }; sections: Section[];
@@ -45,13 +45,32 @@ function editorsFor(section: Section, row: Record<string, unknown>): Editors {
   }
 }
 
+/** Raw editing: every column of a stored table but its key, written as given (PATCH /api/database/rows).
+ * The text typed becomes the column's kind of value: a number, JSON for lists and objects, NULL when emptied. */
+function rawEditors(section: Section, row: Record<string, unknown>): Editors {
+  if (section.database !== "manager.sqlite3" || !section.key.length) return NO_EDIT;
+  const key = Object.fromEntries(section.key.map((column) => [column, row[column]]));
+  const fields: Editors["fields"] = {};
+  for (const [column, original] of Object.entries(row)) {
+    if (section.key.includes(column)) continue;
+    fields[column] = (text: string) => {
+      let value: unknown = text;
+      if (text.trim() === "" && original !== "") value = null;
+      else if (typeof original === "number") { value = Number(text); if (Number.isNaN(value)) throw new Error(`${column} takes a number`); }
+      else if (original !== null && typeof original === "object") value = JSON.parse(text);
+      return api("/api/database/rows", json("PATCH", { table: section.table, key, column, value }));
+    };
+  }
+  return { fields };
+}
+
 const readStored = <T,>(key: string, fallback: T): T => {
   try { const value = localStorage.getItem(key); return value ? (JSON.parse(value) as T) : fallback; } catch { return fallback; }
 };
 const store = (key: string, value: unknown) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* private window: not kept */ } };
 
 /** A value that can be edited: ✎ opens a field; Enter (Ctrl+Enter in a text box) saves, Esc cancels. */
-function EditableText({ value, save, multiline }: { value: string; save: (value: string) => Promise<unknown>; multiline?: boolean }) {
+function EditableText({ value, save, multiline, display }: { value: string; save: (value: string) => Promise<unknown>; multiline?: boolean; display?: React.ReactNode }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
   const [busy, setBusy] = useState(false);
@@ -65,7 +84,7 @@ function EditableText({ value, save, multiline }: { value: string; save: (value:
   if (!editing) {
     return (
       <span className="db-editable">
-        <span className="db-text">{value || <span className="muted">(empty)</span>}</span>
+        {display ?? <span className="db-text">{value || <span className="muted">(empty)</span>}</span>}
         <button className="db-edit" onClick={() => { setDraft(value); setEditing(true); }} title="Edit this value" aria-label="Edit">✎</button>
       </span>
     );
@@ -141,7 +160,14 @@ function KeypointsTable({ points, save }: { points: number[][]; save?: (points: 
 /** A stored value, readable: dates for timestamps, keypoints as a table, nested data unfolded. */
 function Value({ name, value, depth, editors = NO_EDIT }: { name: string; value: unknown; depth: number; editors?: Editors }) {
   const edit = depth === 0 ? editors.fields[name] : undefined;
-  if (edit) return <EditableText value={value == null ? "" : String(value)} save={edit} multiline={name === "text" || name === "notes"} />;
+  if (edit && value !== null && typeof value === "object" && !isKeypoints(value)) { // JSON: shown unfolded, edited as text
+    return <EditableText value={JSON.stringify(value, null, 2)} save={edit} multiline display={<Value name={name} value={value} depth={depth + 1} />} />;
+  }
+  if (edit && !isKeypoints(value)) {
+    const display = value === null || value === undefined ? <span className="muted">NULL</span>
+      : typeof value === "number" || typeof value === "boolean" ? <Value name={name} value={value} depth={depth + 1} /> : undefined;
+    return <EditableText value={value == null ? "" : String(value)} save={edit} multiline={name === "text" || name === "notes"} display={display} />;
+  }
   if (value === null || value === undefined) return <span className="muted">NULL</span>;
   if (typeof value === "boolean") return <span className="mono">{String(value)}</span>;
   if (typeof value === "number") {
@@ -218,14 +244,22 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
 }) {
   const url = `/api/videos/${videoId}/frame-record?t=${seconds.toFixed(3)}`;
   const { data: record, error, reload } = useLoad(() => api<Record_>(url), [url]);
+  const [raw, setRaw] = useState(false); // raw editing: every stored value (off each time the record opens)
+  const [pictureVersion, setPictureVersion] = useState(0); // a replaced picture: its URL changes, the browser fetches it again
   // an edit is saved, then the record (and the page behind) are read again
   const editorsOf = (section: Section) => (row: Record<string, unknown>): Editors => {
-    const editors = editorsFor(section, row);
+    const safe = editorsFor(section, row);
+    const editors: Editors = raw ? { fields: { ...rawEditors(section, row).fields, ...safe.fields }, keypoints: safe.keypoints } : safe;
     const after = <T,>(save: (value: T) => Promise<unknown>) => async (value: T) => { await save(value); await reload(); onSaved?.(); };
     return {
       fields: Object.fromEntries(Object.entries(editors.fields).map(([name, save]) => [name, after(save)])),
       keypoints: editors.keypoints && after(editors.keypoints),
     };
+  };
+  const replacePicture = async (key: string, file: File) => {
+    await api(`/api/database/pictures?key=${encodeURIComponent(key)}`, { method: "PUT", body: file, headers: { "Content-Type": "image/jpeg" } });
+    setPictureVersion(Date.now());
+    await reload(); onSaved?.();
   };
   const addNote = async (text: string) => {
     if (!record) return;
@@ -290,15 +324,25 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
           <div className="row" style={{ gap: 6 }}>
             <button className="small ghost" disabled={!onPrevious} onClick={() => onPrevious?.()} title="Previous frame (←)">◀</button>
             <button className="small ghost" disabled={!onNext} onClick={() => onNext?.()} title="Next frame (→)">▶</button>
+            <label className={`small db-raw-switch ${raw ? "on" : ""}`} title="Edit every stored value as it is (no app rule applied); the keys that link the tables stay locked">
+              <input type="checkbox" checked={raw} onChange={(event) => setRaw(event.target.checked)} /> 🔓 Raw editing
+            </label>
             {record && <button className="small ghost" onClick={() => download(JSON.stringify(record, null, 2), `frame-${record.video.name}-${record.seconds.toFixed(3)}.json`, "application/json")}>⬇ JSON</button>}
             <button className="small ghost" onClick={onClose} aria-label="Close">✕</button>
           </div>
         </div>
         <ErrorBox error={error} />
+        {raw && (
+          <div className="db-raw-warning small">
+            ⚠ Raw editing writes each value into the database as you type it, without the app's rules. A video's <b>size</b> or <b>name</b> here
+            changes its media key (<span className="mono">name|size</span>) without moving its keypoints and corrections (use the name's ✎ outside
+            raw editing for that); <b>file</b> must name a file in the library; JSON columns must stay valid JSON. The keys that link the tables are locked.
+          </div>
+        )}
         {record && (
           <div className="frame-record-layout">
             <aside className="frame-record-side">
-              {record.picture_url && <img src={record.picture_url} alt={`Frame at ${record.seconds.toFixed(3)} s`} />}
+              {record.picture_url && <img src={`${record.picture_url}${pictureVersion ? `?v=${pictureVersion}` : ""}`} alt={`Frame at ${record.seconds.toFixed(3)} s`} />}
               <div className="small muted">Databases</div>
               <div className="mono small db-path" title={record.databases.main}>{record.databases.main.split("/").pop()}</div>
               <div className="mono small db-path" title={record.databases.pictures}>{record.databases.pictures.split("/").pop()}</div>
@@ -337,7 +381,14 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
                       {section.rows.length === 0 ? (section.table === "video_notes"
                         ? <div className="small"><span className="muted">no note at this frame · </span><EditableText value="" save={addNote} multiline /></div>
                         : <div className="small muted">no row</div>)
-                        : flatRows(section.rows) ? <RowsGrid rows={section.rows} editorsOf={editorsOf(section)} />
+                        : flatRows(section.rows) ? <>
+                          <RowsGrid rows={section.rows} editorsOf={editorsOf(section)} />
+                          {raw && section.table === "pictures" && section.rows.filter((row) => String(row.key).endsWith(".jpg")).map((row) => (
+                            <label key={String(row.key)} className="small db-replace">⬆ Replace the frame's picture (JPEG)
+                              <input type="file" accept="image/jpeg" onChange={(event) => { const file = event.target.files?.[0]; if (file) void replacePicture(String(row.key), file); }} />
+                            </label>
+                          ))}
+                        </>
                           : section.rows.map((row, number) => <Fields key={number} record={row} editors={editorsOf(section)(row)} />)}
                     </>}
                   </section>
