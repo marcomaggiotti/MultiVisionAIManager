@@ -67,11 +67,18 @@ def test_http_frame_and_saved_sessions(make_client):
             f"/api/live/frame?session_id={first['session']}", files={"image": ("f.jpg", jpg(), "image/jpeg")}
         ).json()
         assert second["session"] == first["session"] and second["frame"] == 2
+        plies = [{"step": "plié", "start": t, "end": t + 0.5} for t in range(3)]
+        series = [{"t": 0, "keypoints": ARABESQUE, "angles": {"left_knee": 1}, "pose": "x"}]
         saved = client.post("/api/live/sessions", json={"title": "barre", "frames": 2, "duration_s": 1.5,
-                                                         "counts": {"plié": 3}, "events": []}).json()  # fmt: skip
+                                                         "events": plies, "series": series}).json()  # fmt: skip
         listing = client.get("/api/live/sessions").json()
         assert listing[0]["id"] == saved["id"] and listing[0]["counts"] == {"plié": 3}
-        assert client.get(f"/api/live/sessions/{saved['id']}").json()["title"] == "barre"
+        session = client.get(f"/api/live/sessions/{saved['id']}").json()
+        assert session["title"] == "barre" and session["counts"] == {"plié": 3}  # counted from the events
+        assert (
+            session["series"][0]["pose"] == "arabesque" and session["series"][0]["angles"]["left_knee"] != 1
+        )  # computed
+        assert "angles" not in client.app.state.db.history.get_session(saved["id"])["series"][0]  # not stored
         assert "arabesque" in client.get("/api/ballet/vocabulary").json()["poses"]
         assert client.patch(f"/api/live/sessions/{saved['id']}", json={"title": "barre 2"}).status_code == 200
         assert client.get("/api/live/sessions").json()[0]["title"] == "barre 2"

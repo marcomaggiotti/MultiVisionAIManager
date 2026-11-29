@@ -150,17 +150,16 @@ persist are written to the feedback log, with the time, so you can jump back to 
   skeleton, from `/api/videos/{id}/frame?t=`); click one (← / →) for the large frame and its
   17 keypoints, plus a trajectory chart and CSV of the range. *☰ Table* lists the frames as
   lines (small picture, time, movement) and keypoints 0–16 as columns (x, y). **✎ Adjust keypoints** on the
-  selected frame replaces its keypoints (and keeps the fix as a keypoint adjustment for later analyses). API: `PUT /api/keypoint-tracks`,
-  `GET/DELETE /api/videos/{id}/keypoints?start&end`.
+  selected frame corrects its keypoints (stored on the frame, YOLO's kept beside them, kept by
+  later analyses). API: `GET /api/videos/{id}/keypoints?start&end` (the `frames` table).
 - **🗄 Frame record**: clicking a frame in *Analysis → Video keypoints* opens everything the
   databases hold about it, table by table, each with its database file and the query that
   read it ([`frame_record.py`](manager/api/app/media/frame_record.py)). A frame lives in two
-  SQLite files, linked by the video id, its media key (`name|size`) and the frame's time:
-  `manager.sqlite3` (`videos`, `video_analyses`, `video_keypoints`, `keypoint_adjustments`,
-  `video_notes`, `video_captions` with the caption tags, `snapshots`, `live_sessions`,
-  `video_audio`) and `pictures.sqlite3` (`pictures`: the frame's JPEG and the analysis
-  document, whose `frames[i]` is the frame). The limbs' movement at the frame is computed and
-  marked so. Keypoints show as a table, timestamps with their date; picture bytes by their
+  SQLite files, found by its video's id and its number: `manager.sqlite3` (`videos`,
+  `analysis`, `frames`, `movements` (the step performed at it), `comments` (said at it),
+  `video_notes`, `video_captions` with the caption tags, `snapshots`, `video_audio`) and
+  `media.sqlite3` (`pictures`: the video's thumbnail and the frame's JPEG; `sounds`). The
+  frame's evaluation and the limbs' movement are computed and marked so. Keypoints show as a table, timestamps with their date; picture bytes by their
   size. The panels can be **reordered** (drag, or ↑ ↓) and collapsed (kept in the
   browser), and values **edited** in place: a video's name and notes, the frame's note, a
   snapshot's notes, a session's title, the 17 keypoints (saved as a correction of the frame,
@@ -212,7 +211,7 @@ Filters*). Pauses are **never shortened** (when the agent's plan shortens them i
 again without that step), so *🔊 Original* / *✨ Cleaned* play **in time with the comparison** (with that video's
 offset).
 The report shows the plan, the agent's reasons, the measurements before / after and the
-spectrograms. The audio is kept in the picture store (`audio/<video id>/`). API:
+spectrograms. The audio is kept in the media store (`sounds` table). API:
 `GET /api/videos/{id}/audio`, `POST …/audio/extract`, `POST …/audio/clean`,
 `GET …/audio/original.flac | cleaned.flac`, `GET …/audio/spectrogram`.
 
@@ -265,8 +264,9 @@ they are uploaded once and chosen anywhere:
   *✓ analysed · open ▶*, which opens it in the live studio); each card shows its state,
   *↻* analyses it again.
   Code: `manager/api/app/media/video_analysis.py` (`VideoAnalyses`: queue, one video at a
-  time, resumed after a restart); the result and the analysed pictures go to the
-  **picture store** (below), plus the keypoint track and a session. API:
+  time, resumed after a restart); the result goes to the **`analysis`, `frames`,
+  `movements` and `comments` tables**, each fact once, and the analysed pictures to the
+  **media store** (below). API:
   `GET/POST /api/videos/{id}/analysis`, `GET /api/videos/{id}/analysis/frames/{n}.jpg`;
   `MANAGER_ANALYSE_VIDEOS=false` turns it off.
 - **Watch**, **rename**, add **notes** (dancer, class, what to look at), **download**,
@@ -306,26 +306,37 @@ Every save, edit and query of the manager's data goes through **`multivision_db`
 layer, kept in its own repository,
 [multivisiondbmanager](https://github.com/marcomaggiotti/multivisiondbmanager) (git
 submodule in `packages/db`, installed into the manager's image). The manager never writes
-SQL: it uses the layer's stores, opened together by `Database(data_dir, pictures)` in
-`main.py`. The video library, the video analysis and the audio keep their processing (ffmpeg,
-YOLO, the audio module) in the manager and their records in the layer.
+SQL: it uses the layer's stores, opened together by `Database(data_dir, media)` in `main.py`.
+The video library, the video analysis and the audio keep their processing (ffmpeg, YOLO, the
+audio module) in the manager and their records in the layer.
 
-| Store | Table(s) | Holds |
+**Each fact is stored once.** A video's analysis is four tables, and the pictures and sounds
+are blobs:
+
+| Table | One row per | Holds |
 | --- | --- | --- |
-| `videos` | `videos` + `videos/` files | the library (the manager's `VideoLibrary` adds reading the video with ffmpeg) |
-| `analysis_states` | `video_analyses` | each video's background analysis: state, progress, settings |
-| `keypoint_tracks` | `video_keypoints` | the dancer's keypoints at each analysed moment |
-| `history` | `analyses`, `live_sessions`, `keypoint_adjustments` | picture analyses, live sessions, keypoints corrected by hand |
-| `notes`, `captions` | `video_notes`, `video_captions` | notes on moments, caption tracks and their tags |
-| `audio_states` | `video_audio` | a video's sound: extracted, cleaned, the report |
-| `snapshots`, `usage`, `documents(kind)` | `snapshots`, `module_calls`, `documents` | snapshots, the History tab, prompts / workflows / pipelines / agent systems / flows |
-| `pictures` | `pictures` (own database) or Azure Blob | analysed frames' pictures, analysis documents, sounds |
-| `frame_records` | all of the above | everything stored about one frame (Analysis → 🗄 Frame record) |
+| `analysis` | video | how it is analysed (run, fps, picture width × height, model, settings) and where it stands (status, progress, error, started, finished) |
+| `frames` | analysed frame | `video_id`, `frame`, `source_time`, people, the dancer's confidence, box and 17 keypoints, `detected_keypoints` (YOLO's, only when corrected by hand), motion |
+| `movements` | step recognised | start, end, step, score |
+| `comments` | correction said | time, body part, status, message, value, target |
+| `pictures` (`media.sqlite3`) | picture | `video_id`, `kind` (`thumbnail` or `frame`), `frame`, the JPEG |
+| `sounds` (`media.sqlite3`) | sound | `video_id`, `version` (`original` or `cleaned`), the FLAC |
 
-The data is in the `manager-data` volume (`/data`): `manager.sqlite3` (every table but the
-pictures'), `pictures.sqlite3` (the picture store), and the `videos/`, `snapshots/`,
-`history/` folders. The layer's README has the schema and how the tables are linked (a
-video's id, its media key `name|size`, the time in the video).
+Not stored, **computed when read**: a frame's ballet evaluation (angles, step candidates,
+feedback, body parts: from its keypoints), the step held at each frame and the counts (from
+the movements), the number of frames, a picture's size, a camera session's counts and each of
+its frames' angles, parts, pose and step held, a picture analysis' best step. The studio
+receives the same frames as before (`GET /api/videos/{id}/analysis` builds them from the
+tables). A keypoint correction is stored once: on the analysed frame (YOLO's keypoints kept
+beside), or for other media (a picture, a video not analysed yet) in `keypoint_adjustments`.
+The other tables: `videos`, `video_notes`, `video_captions`, `video_audio`, `snapshots`,
+`live_sessions` (camera sessions), `picture_analyses`, `module_calls`, `documents`. The layer's
+README has their columns and how they link.
+
+**Upgrading**: an older data folder (analysis documents, `video_keypoints`, `video_analyses`,
+analyses copied into sessions, thumbnails as files) is upgraded when the manager starts, once:
+the logs say what was done (`data upgraded: …`). Back up first:
+`docker compose exec manager-api multivision-db backup /data/backups/before-0.42`.
 
 **Managing the data**: the layer's command line, in the manager's container:
 
@@ -338,33 +349,28 @@ docker compose exec manager-api multivision-db check            # integrity, lef
 docker compose exec manager-api multivision-db check --fix      # remove those leftovers
 ```
 
-#### Picture store: a database now, Azure later
+#### Media store: a database now, Azure later
 
-The pictures of the analysed frames, the analyses and the sounds are kept in a **picture
-store**, a key → bytes store (`frames/<video id>/<run>/<n>.jpg`, `analyses/<video id>.json`,
-`audio/<video id>/<version>.flac`) with two interchangeable implementations
-(`multivision_db.pictures`):
+The pictures (thumbnails, analysed frames) and the sounds are kept in the **media store**,
+with two interchangeable implementations (`multivision_db.media`):
 
-| `MANAGER_PICTURE_STORE` | Where | Notes |
+| `MANAGER_MEDIA_STORE` | Where | Notes |
 | --- | --- | --- |
-| `database` (default) | SQLite table `pictures` in `<data>/pictures.sqlite3` (WAL), in the `manager-data` volume | one row per picture, the JPEG in a BLOB column |
-| `azure` | an **Azure Blob Storage** container (key = blob name, content type kept) | `MANAGER_PIP_EXTRAS=azure` (installs `azure-storage-blob`), `MANAGER_AZURE_STORAGE_CONNECTION_STRING`, `MANAGER_AZURE_STORAGE_CONTAINER` |
+| `database` (default) | tables `pictures` and `sounds` in `<data>/media.sqlite3` (WAL), in the `manager-data` volume | one row per blob |
+| `azure` | an **Azure Blob Storage** container: `pictures/<video>/<kind>/<frame>.jpg`, `sounds/<video>/<version>.flac` | `MANAGER_PIP_EXTRAS=azure` (installs `azure-storage-blob`), `MANAGER_AZURE_STORAGE_CONNECTION_STRING`, `MANAGER_AZURE_STORAGE_CONTAINER` |
 
-Each analysis writes its pictures under a new `<run>`, switches the stored result to it,
-then deletes the previous run, so a picture URL never changes content (the browser caches
-it). Analyses saved as files by earlier versions move into the store at start.
+Each analysis has its own `run` id, part of its pictures' URLs, so a new analysis gives new
+URLs and the browser's cached pictures are never shown for another analysis.
 
 Moving to Azure later (nothing else changes):
 
 ```bash
 # .env: MANAGER_PIP_EXTRAS=azure and MANAGER_AZURE_STORAGE_CONNECTION_STRING=<connection string>
 docker compose up -d --build manager-api
-docker compose exec manager-api multivision-db pictures migrate --to azure
-# .env: MANAGER_PICTURE_STORE=azure, then
+docker compose exec manager-api multivision-db media migrate --to azure
+# .env: MANAGER_MEDIA_STORE=azure, then
 docker compose up -d manager-api
 ```
-
-`multivision-db pictures info` tells what the configured store holds.
 
 ## Admin: AI workflow builder and LangChain agents
 
@@ -596,7 +602,7 @@ manager. It is cloned automatically into `modules/vlm` (git submodule, branch
   frames appear (a time range, every frame or fewer); click one or several (shift-click:
   a span, at most 16), choose the **VLM model** (the loaded one, the module's catalogue or
   any model id: the manager loads it first) and a prompt, and ask. The manager reads the
-  chosen pictures from the picture store and sends them in time order; `{{input}}` becomes
+  chosen pictures from the media store and sends them in time order; `{{input}}` becomes
   “3 frames of class.mp4 (at 2.00 s, 2.40 s, 3.10 s)”. API: `POST /api/vlm/ask` with
   `{"frames": {"video_id", "indices"}, "model", "prompts"}`.
 

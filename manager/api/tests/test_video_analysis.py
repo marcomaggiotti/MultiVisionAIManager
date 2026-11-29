@@ -53,18 +53,27 @@ def test_an_added_video_is_analysed_saved_and_kept_up_to_date(make_client, sampl
         run = analysis["run"]
         picture = client.get(f"/api/videos/{added['id']}/analysis/frames/{run}/3.jpg")
         assert picture.headers["content-type"] == "image/jpeg" and picture.content[:2] == b"\xff\xd8"
-        # the pictures are in the picture database, not in files
-        pictures = client.app.state.pictures
-        assert pictures.name == "database" and pictures.get(f"frames/{added['id']}/{run}/3.jpg") == picture.content
+        # each fact once: the frames in their table, the pictures in the media store, no copy elsewhere
+        media, db = client.app.state.media, client.app.state.db
+        assert media.picture(added["id"], "frame", 3) == picture.content
+        assert len(db.analyses.frames(added["id"])) == len(frames) and db.analyses.get(added["id"]).fps == 15
         assert not list(pathlib.Path(client.app.state.settings.data_dir).glob("analyses/*"))
-        assert any(session["id"] == f"analysis-{added['id']}" for session in client.get("/api/live/sessions").json())
+        assert client.get("/api/live/sessions").json() == []  # the analysis is not copied into a session
+        assert db.history.list_adjustments(video["media_key"]) == []
 
-        # a keypoint correction replaces the analysed frame and its track; removing it restores the model's
+        # a keypoint correction is the frame's own (YOLO's kept beside); removing it restores YOLO's
         moment = frames[30]["source_time"]
         body = {**adjustment_body(moment), "media_key": video["media_key"]}
         assert client.put("/api/keypoint-adjustments", json=body).status_code == 200
         corrected = client.get(f"/api/videos/{added['id']}/analysis").json()["frames"][30]
         assert corrected["adjusted"] and corrected["dancer"]["keypoints"] == body["keypoints"]
+        stored = db.analyses.frame(added["id"], 30)
+        assert stored.detected_keypoints == frames[30]["dancer"]["keypoints"]
+        assert db.history.list_adjustments(video["media_key"]) == []  # not stored twice
+        assert (
+            client.get("/api/keypoint-adjustments", params={"media_key": video["media_key"]}).json()[0]["keypoints"]
+            == body["keypoints"]
+        )
         track = client.get(f"/api/videos/{added['id']}/keypoints", params={"start": moment, "end": moment}).json()
         assert track["frames"][0]["adjusted"] and track["frames"][0]["keypoints"] == body["keypoints"]
         client.delete("/api/keypoint-adjustments", params={"media_key": video["media_key"], "source_time": moment})
@@ -83,13 +92,13 @@ def test_an_added_video_is_analysed_saved_and_kept_up_to_date(make_client, sampl
         assert (
             new_run != run and client.get(f"/api/videos/{added['id']}/analysis/frames/{run}/3.jpg").status_code == 404
         )
-        assert {key.split("/")[2] for key in pictures.keys(f"frames/{added['id']}/")} == {new_run}  # old pictures gone
+        frame_pictures = [item for item in media.items(added["id"]) if item.name == "frame"]
+        assert len(frame_pictures) == len(db.analyses.frames(added["id"]))  # the new analysis' pictures only
 
         assert client.delete(f"/api/videos/{added['id']}").status_code == 204
         assert client.get(f"/api/videos/{added['id']}/analysis/frames/{new_run}/0.jpg").status_code == 404
-        assert (
-            list(pictures.keys(f"frames/{added['id']}/")) == [] and pictures.get(f"analyses/{added['id']}.json") is None
-        )
+        assert list(media.items(added["id"])) == [] and db.analyses.get(added["id"]) is None
+        assert db.analyses.frames(added["id"]) == []
 
 
 @needs_ffmpeg

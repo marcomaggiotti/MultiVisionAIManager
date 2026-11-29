@@ -4,6 +4,15 @@ export type Release = { version: string; date: string; title: string; changes: s
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.42.0", date: "2026-11-29", title: "🗄 Each fact stored once: analysis, frames, movements, comments, pictures",
+    changes: [
+      "A video's analysis is now four tables instead of one big document: analysis (how it is analysed, its state), frames (each frame's time, people, the dancer's box and keypoints, motion), movements (the steps recognised) and comments (the corrections said).",
+      "The pictures table holds only pictures, as blobs: each video's thumbnail (no more files) and each analysed frame's picture; the sounds have their own table; both in media.sqlite3, ready to move to Azure (multivision-db media migrate --to azure).",
+      "No copy anywhere: the video_keypoints table, the analysis copied into a session, the evaluation, step held and counts repeated in every frame are gone; what can be computed (evaluation, counts, step held) is computed when read. A keypoint correction is stored once, on its frame, with YOLO's keypoints kept beside.",
+      "Your data is upgraded once, when the manager starts (the logs say what was done); camera sessions keep their keypoints and events, their angles and counts are computed. Frame record: the frames, analysis, movements, comments and media tables, the evaluation computed.",
+    ],
+  },
+  {
     version: "0.41.0", date: "2026-11-29", title: "🔓 Frame record: raw editing of the stored data",
     changes: [
       "🔓 Raw editing (a switch in the record's header, off each time it opens): every stored value of every table can be edited (numbers, text, JSON shown unfolded and edited as text, emptied → NULL), written to the database as typed.",

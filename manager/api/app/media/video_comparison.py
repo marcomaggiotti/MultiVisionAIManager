@@ -17,7 +17,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import io
-import json
 import math
 import tempfile
 from collections.abc import Callable
@@ -138,7 +137,7 @@ def load_videos(
     for position, (video, role) in enumerate(
         [(base, "base"), (reference, "reference")] + [(v, "performance") for v in others]
     ):
-        stored = analyses.result_bytes(video.id)
+        stored = analyses.document(video.id)
         if stored is None:
             raise ComparisonError(f"{video.name} is not analysed yet: wait for its analysis in the Library")
         color = (
@@ -149,7 +148,7 @@ def load_videos(
             else OTHER_COLORS[(position - 2) % len(OTHER_COLORS)]
         )
         offset = 0.0 if role == "base" else float(offsets.get(video.id, 0.0))
-        compared.append(ComparedVideo(video, role, color, offset, json.loads(stored)))
+        compared.append(ComparedVideo(video, role, color, offset, stored))
     return compared
 
 

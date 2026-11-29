@@ -26,7 +26,7 @@ export type FrameResult = {
   new_events: PoseEvent[];
   new_comments: Comment[];
   image: { width: number; height: number } | null;
-  latency_ms: { yolo: number | null; total: number };
+  latency_ms?: { yolo: number | null; total: number }; // live frames only (a stored analysis keeps no timings)
   model?: string;
   source_time?: number | null;
   /** True when a saved keypoint adjustment replaced the model's keypoints. */

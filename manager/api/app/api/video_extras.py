@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
 import uuid
 from pathlib import Path
 from typing import Annotated, Literal
@@ -66,10 +65,7 @@ def limb_movements(
     """Which limb moves when, from the video's analysed keypoints: every frame's speed per limb,
     the movements (a limb moving for a while) and the moments (limbs moving together)."""
     library.get(video_id)
-    stored = request.app.state.video_analyses.result_bytes(video_id)
-    if stored is None:
-        raise RecordNotFoundError(f"video {video_id!r} is not analysed yet")
-    return analyse_limbs(json.loads(stored), threshold, min_duration)
+    return analyse_limbs(_stored_analysis(video_id, request), threshold, min_duration)
 
 
 # --- captions and the annotated video ------------------------------------------------------
@@ -110,10 +106,11 @@ class ExportRequest(CaptionTrack):
 
 
 def _stored_analysis(video_id: str, request: Request) -> dict:
-    stored = request.app.state.video_analyses.result_bytes(video_id)
-    if stored is None:
+    """The video's analysis, its frames' keypoints (no evaluation: not needed here)."""
+    document = request.app.state.video_analyses.document(video_id, evaluations=False)
+    if document is None:
         raise RecordNotFoundError(f"video {video_id!r} is not analysed yet")
-    return json.loads(stored)
+    return document
 
 
 @router.get("/api/videos/{video_id}/captions")
@@ -184,7 +181,7 @@ async def export_annotated_video(video_id: str, track: ExportRequest, library: L
         try:
             await annotated_video.render_annotated_video(
                 analysis, limbs, captions_shown, track.anticipation,
-                lambda index: analyses.frame(video.id, analysis["run"], index),
+                lambda index: analyses.frame_picture(video.id, index),
                 library.file_path(video.id), target, lambda share: job.update(progress=round(min(share, 0.99), 3)),
                 track.character, track.hide_dancer,
             )  # fmt: skip
@@ -309,7 +306,7 @@ def frame_record(
     """The analysed frame nearest to ``t``, as the databases hold it: one section per table
     (database file, table, query, rows), from the video's row to the frame's keypoints,
     corrections, notes, caption tags, snapshots and limb movement."""
-    return frame_record_of(request.app.state.frame_records, video_id, t)
+    return frame_record_of(request.app.state.frame_records, request.app.state.db.analyses, video_id, t)
 
 
 # --- raw editing of the stored data (the frame record's "raw editing") ------------------------
@@ -331,12 +328,15 @@ def edit_row(edit: RowEdit, request: Request) -> dict:
 
 @router.put("/api/database/pictures")
 async def replace_picture(
-    request: Request, key: Annotated[str, Query(pattern=r"^frames/[^/]+/[^/]+/\d+\.jpg$")]
+    request: Request,
+    video_id: Annotated[str, Query(min_length=1)],
+    kind: Annotated[Literal["thumbnail", "frame"], Query()],
+    frame: Annotated[int, Query(ge=0)] = 0,
 ) -> dict:
-    """Replace an analysed frame's picture (a JPEG) in the picture store."""
-    pictures = request.app.state.pictures
-    if pictures.get(key) is None:
-        raise RecordNotFoundError(f"no picture {key!r}")
+    """Replace a picture (a JPEG) of the media store: a video's thumbnail or an analysed frame's."""
+    media = request.app.state.media
+    if media.picture(video_id, kind, frame) is None:
+        raise RecordNotFoundError(f"no {kind} picture {frame} of video {video_id!r}")
     data = await request.body()
     try:
         with Image.open(io.BytesIO(data)) as picture:
@@ -344,5 +344,5 @@ async def replace_picture(
                 raise HTTPException(status_code=422, detail="the picture must be a JPEG")
     except (UnidentifiedImageError, OSError) as error:
         raise HTTPException(status_code=422, detail="this is not a picture") from error
-    pictures.put(key, data)
-    return {"key": key, "size": len(data)}
+    media.put_picture(video_id, kind, frame, data)
+    return {"video_id": video_id, "kind": kind, "frame": frame, "size": len(data)}

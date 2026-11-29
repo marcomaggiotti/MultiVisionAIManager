@@ -9,8 +9,8 @@ The audio must stay in time with the video (it plays with the analysed frames), 
 are never shortened: when the agent's plan shortens them, the same plan is applied again
 without that step. A manual plan (chosen filters) skips the agent.
 
-The original and the cleaned audio are kept in the picture store (``audio/<video id>/``,
-a database now, Azure later); the state and the module's report in the ``video_audio``
+The original and the cleaned audio are kept in the media store's ``sounds`` table (a database
+now, Azure later); the state and the module's report in the ``video_audio``
 table (``multivision_db.AudioStates``).
 """
 
@@ -23,8 +23,7 @@ import time
 from pathlib import Path
 
 import httpx
-from multivision_db import AudioState, AudioStates
-from multivision_db.pictures import PictureStore, audio_key, audio_prefix
+from multivision_db import AudioState, AudioStates, MediaStore
 
 from app.media import ffmpeg
 from app.media.library import LibraryVideo, VideoLibrary
@@ -71,13 +70,13 @@ class VideoAudio:
         self,
         database_path: Path,
         library: VideoLibrary,
-        pictures: PictureStore,
+        media: MediaStore,
         registry: ModuleRegistry,
         client: httpx.AsyncClient,
     ) -> None:
         self.states = AudioStates(database_path)
         self.library = library
-        self.pictures = pictures
+        self.media = media
         self.registry = registry
         self.client = client
         self._tasks: set[asyncio.Task] = set()
@@ -90,14 +89,14 @@ class VideoAudio:
         self.states.save(state)
 
     def has(self, video_id: str, version: str) -> bool:
-        return any(True for _ in self.pictures.keys(audio_key(video_id, version)))
+        return self.media.sound(video_id, version) is not None
 
     def audio(self, video_id: str, version: str) -> bytes | None:
-        return self.pictures.get(audio_key(video_id, version))
+        return self.media.sound(video_id, version)
 
     def forget(self, video_id: str) -> None:
         self.states.delete(video_id)
-        self.pictures.delete_prefix(audio_prefix(video_id))
+        self.media.delete_sounds(video_id)
 
     # --- extraction -------------------------------------------------------------------
     async def extract(self, video: LibraryVideo) -> int:
@@ -106,7 +105,7 @@ class VideoAudio:
         if existing is not None:
             return len(existing)
         data = await extract_audio(self.library.file_path(video.id))
-        self.pictures.put(audio_key(video.id, "original"), data, FLAC)
+        self.media.put_sound(video.id, "original", data)
         return len(data)
 
     # --- cleaning ---------------------------------------------------------------------
@@ -143,7 +142,7 @@ class VideoAudio:
                 notes += list(second.get("notes") or [])
                 job = {**second, "analysis": job.get("analysis"), "decision": {**job["decision"], "plan": kept}}
             cleaned = await self._download(url, job["id"])
-            self.pictures.put(audio_key(video.id, "cleaned"), cleaned, FLAC)
+            self.media.put_sound(video.id, "cleaned", cleaned)
             state.report = {
                 "job_id": job["id"], "analysis": job.get("analysis"), "decision": job.get("decision"),
                 "result": job.get("result"), "notes": notes,

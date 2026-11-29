@@ -60,7 +60,7 @@ async def render(comparison: ComparisonRequest, library: Library, request: Reque
         folder, target = comparing.temporary_target()
         try:
             await comparing.render_video(
-                result, lambda index: analyses.frame(base.video.id, base.analysis["run"], index), target,
+                result, lambda index: analyses.frame_picture(base.video.id, index), target,
                 lambda share: job.update(progress=round(min(share, 0.99), 3)),
             )  # fmt: skip
             made = await library.add(

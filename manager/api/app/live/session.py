@@ -95,6 +95,8 @@ class LiveSession:
             dancer = adjustment.as_detection(yolo_response.get("image"))
             self.smoother.reset()  # the adjusted keypoints are used exactly as saved
             result["adjusted"] = True
+            detected = select_main_dancer(yolo_response.get("detections", []))
+            result["detected_keypoints"] = detected.get("keypoints") if detected else None  # YOLO's, kept beside
             result["people"] = max(result["people"], 1)
         else:
             dancer = select_main_dancer(yolo_response.get("detections", []))

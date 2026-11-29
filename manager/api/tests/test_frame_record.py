@@ -27,21 +27,18 @@ def test_the_frame_record_lists_every_table_with_the_frame_rows(make_client, tmp
         for section in record["sections"]:  # "videos" twice: the video, then the related videos
             tables.setdefault(section["table"], section)
         assert record["sections"][-1]["table"] == "videos" and record["sections"][-1]["rows"] == []
-        assert {"videos", "video_analyses", "pictures", "pictures › analysis document", "video_keypoints",
-                "keypoint_adjustments", "video_notes", "video_captions", "limb movement", "snapshots",
-                "video_audio"} <= set(tables)  # fmt: skip
+        assert {"videos", "analysis", "frames", "pictures", "movements", "comments", "evaluation", "limb movement",
+                "video_notes", "video_captions", "snapshots", "video_audio", "sounds"} <= set(tables)  # fmt: skip
         assert tables["videos"]["database"] == "manager.sqlite3" and tables["videos"]["rows"][0]["name"] == "class.mp4"
-        assert tables["video_analyses"]["rows"][0]["status"] == "done"
+        assert tables["analysis"]["rows"][0]["status"] == "done"
+        [frame] = tables["frames"]["rows"]
+        assert frame["source_time"] == time and len(frame["keypoints"]) == 17 and tables["frames"]["key"] == [
+            "video_id", "frame"]  # fmt: skip
         pictures = tables["pictures"]
-        assert pictures["database"] == "pictures.sqlite3"
-        assert sorted(row["content_type"] for row in pictures["rows"]) == ["application/json", "image/jpeg"]
+        assert pictures["database"] == "media.sqlite3"
+        assert sorted(row["kind"] for row in pictures["rows"]) == ["frame", "thumbnail"]
         assert all("data" not in row and row["data_bytes"] > 0 for row in pictures["rows"])  # bytes: size only
-        [entry] = tables["pictures › analysis document"]["rows"]
-        assert entry["source_time"] == time and len(entry["dancer"]["keypoints"]) == 17
-        [keypoints] = tables["video_keypoints"]["rows"]
-        assert keypoints["media_key"] == video["media_key"] and len(keypoints["keypoints"]) == 17  # JSON decoded
-        assert "media_key = 'class.mp4|" in tables["video_keypoints"]["query"]
-        assert tables["keypoint_adjustments"]["rows"] == []
+        assert tables["evaluation"]["database"] == "computed" and tables["evaluation"]["rows"][0]["angles"]
         assert [note["text"] for note in tables["video_notes"]["rows"]] == ["Shoulders down"]
         [track] = tables["video_captions"]["rows"]
         assert track["data"]["captions_in_track"] == 2 and track["data"]["allowed_limbs"] == ["right_leg"]
@@ -66,20 +63,16 @@ def test_raw_editing_of_rows_and_pictures(make_client, tmp_path):
         assert client.patch("/api/database/rows", json={**edit, "column": "id", "value": "x"}).status_code == 422
         assert client.patch("/api/database/rows", json={**edit, "key": {"id": "nope"}}).status_code == 404
         record = client.get(f"/api/videos/{video['id']}/frame-record", params={"t": 0.5}).json()
-        assert next(s for s in record["sections"] if s["table"] == "video_keypoints")["key"] == [
-            "media_key",
-            "source_time",
-        ]
-        key = next(
-            r["key"]
-            for s in record["sections"]
-            if s["table"] == "pictures"
-            for r in s["rows"]
-            if r["key"].endswith(".jpg")
-        )
+        assert next(s for s in record["sections"] if s["table"] == "frames")["key"] == ["video_id", "frame"]
+        picture = {"video_id": video["id"], "kind": "frame", "frame": record["index"]}
         buffer = io.BytesIO()
         Image.new("RGB", (16, 16), "red").save(buffer, format="JPEG")
-        assert client.put("/api/database/pictures", params={"key": key}, content=buffer.getvalue()).status_code == 200
+        assert client.put("/api/database/pictures", params=picture, content=buffer.getvalue()).status_code == 200
         assert client.get(record["picture_url"]).content == buffer.getvalue()
-        assert client.put("/api/database/pictures", params={"key": key}, content=b"text").status_code == 422
-        assert client.put("/api/database/pictures", params={"key": "analyses/x.json"}, content=b"{}").status_code == 422
+        assert client.put("/api/database/pictures", params=picture, content=b"text").status_code == 422
+        assert (
+            client.put("/api/database/pictures", params={**picture, "kind": "audio"}, content=b"x").status_code == 422
+        )
+        thumbnail = {**picture, "kind": "thumbnail", "frame": 0}
+        assert client.put("/api/database/pictures", params=thumbnail, content=buffer.getvalue()).status_code == 200
+        assert client.get(f"/api/videos/{video['id']}/thumbnail").content == buffer.getvalue()

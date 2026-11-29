@@ -23,7 +23,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
-from multivision_db import Database, create_picture_store
+from multivision_db import Database, create_media_store
 
 from app.agents.capabilities import Services
 from app.api import (
@@ -56,6 +56,7 @@ from app.modules import ModuleRegistry, load_modules
 from app.version import manager_version
 from app.vlm.client import VlmClient
 
+logger = logging.getLogger(__name__)
 DOCKER_API_TIMEOUT_SECONDS = 30.0
 CONNECT_TIMEOUT_SECONDS = 5.0
 
@@ -87,16 +88,18 @@ def create_app(
         app.state.settings = settings
         app.state.http_client = http_client
         app.state.registry = ModuleRegistry(registered, http_client, settings.health_timeout)
-        # the data: every table and the picture store (multivision_db, packages/db)
-        pictures = create_picture_store(
-            settings.picture_store, data_dir, settings.picture_database,
+        # the data: every table and the media store (multivision_db, packages/db); an older data
+        # folder is upgraded here, once
+        media = create_media_store(
+            settings.media_store, data_dir, settings.media_database,
             settings.azure_storage_connection_string, settings.azure_storage_container,
         )  # fmt: skip
-        db = app.state.db = Database(data_dir, pictures)
+        db = app.state.db = Database(data_dir, media)
+        for change in db.upgraded:
+            logger.info("data upgraded: %s", change)
         app.state.store = db.history
-        app.state.library = VideoLibrary(data_dir, db.path)  # the videos table, and reading videos with ffmpeg
+        app.state.library = VideoLibrary(data_dir, db.path, db.media)  # the videos table, reading videos with ffmpeg
         app.state.snapshots = db.snapshots
-        app.state.keypoint_tracks = db.keypoint_tracks
         app.state.history = db.usage
         app.state.recorder = UsageRecorder(app.state.history)
         app.state.prompts = db.documents("prompt")
@@ -117,19 +120,13 @@ def create_app(
             yolo_url = await running_yolo_url(app.state.registry)
             return await process_frame(http_client, yolo_url, session, jpeg, confidence, source_time, video_clock=True)
 
-        app.state.pictures = db.pictures
+        app.state.media = db.media
         app.state.video_notes = db.notes
         app.state.video_captions = db.captions
         app.state.frame_records = db.frame_records
-        app.state.video_audio = VideoAudio(
-            db.path, app.state.library, app.state.pictures, app.state.registry, http_client
-        )
-        app.state.video_analyses = VideoAnalyses(
-            data_dir, db.path, app.state.library, app.state.store,
-            app.state.keypoint_tracks, analyse_frame, app.state.pictures,
-        )  # fmt: skip
+        app.state.video_audio = VideoAudio(db.path, app.state.library, db.media, app.state.registry, http_client)
+        app.state.video_analyses = VideoAnalyses(db.analyses, db.media, app.state.library, db.history, analyse_frame)
         background = [asyncio.create_task(app.state.registry.stop_idle_modules_forever())]
-        app.state.video_analyses.import_legacy_folders()
         if settings.analyse_videos:
             app.state.video_analyses.resume()
             background.append(asyncio.create_task(app.state.video_analyses.run_forever()))
