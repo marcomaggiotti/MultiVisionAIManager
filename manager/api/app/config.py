@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     analyse_videos: bool = True
     # Where the analysed frames' pictures (and the analyses) are kept: "database" (SQLite,
     # <data>/pictures.sqlite3 unless picture_database is set) or "azure" (Blob Storage,
-    # needs pip install .[azure]). Move them with: python -m app.media.picture_store migrate
+    # needs pip install .[azure]). Move them with: multivision-db pictures migrate --to azure
     picture_store: str = "database"
     picture_database: str | None = None
     azure_storage_connection_string: str | None = None

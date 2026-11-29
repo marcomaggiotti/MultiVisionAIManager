@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
+from multivision_db import DocumentStore
 from pydantic import BaseModel, Field
 
 from app.agents.chat_models import configured_models, describe_model
@@ -18,7 +19,6 @@ from app.api.forms import parse_form_json, pictures_to_api
 from app.flows.catalog import catalog_to_api
 from app.flows.engine import FlowRunner
 from app.flows.graph import FlowGraph
-from app.vlm.documents import DocumentStore
 from app.vlm.inputs import AnalysedFramesInput, VideoInput, load_pictures
 
 router = APIRouter(tags=["ai workflows"])

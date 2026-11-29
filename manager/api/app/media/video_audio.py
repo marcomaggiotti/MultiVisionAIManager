@@ -10,7 +10,8 @@ are never shortened: when the agent's plan shortens them, the same plan is appli
 without that step. A manual plan (chosen filters) skips the agent.
 
 The original and the cleaned audio are kept in the picture store (``audio/<video id>/``,
-a database now, Azure later); the state and the module's report in SQLite.
+a database now, Azure later); the state and the module's report in the ``video_audio``
+table (``multivision_db.AudioStates``).
 """
 
 from __future__ import annotations
@@ -18,16 +19,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import sqlite3
 import time
-from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import httpx
+from multivision_db import AudioState, AudioStates
+from multivision_db.pictures import PictureStore, audio_key, audio_prefix
 
 from app.media import ffmpeg
 from app.media.library import LibraryVideo, VideoLibrary
-from app.media.picture_store import PictureStore
 from app.modules import ModuleRegistry
 
 logger = logging.getLogger(__name__)
@@ -35,10 +35,6 @@ logger = logging.getLogger(__name__)
 MODULE = "audio"
 FLAC = "audio/flac"
 VERSIONS = ("original", "cleaned")
-SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS video_audio ("
-    "video_id TEXT PRIMARY KEY, status TEXT, stage TEXT, request TEXT, report TEXT, error TEXT, updated REAL)"
-)
 POLL_SECONDS = 1.0
 MAX_WAIT_SECONDS = 3 * 3600
 GOALS = ("transcription", "podcast", "archival")
@@ -48,24 +44,6 @@ EXTRACTING, CLEANING, DONE, FAILED = "extracting", "cleaning", "done", "failed"
 
 class AudioError(RuntimeError):
     """The audio cannot be extracted or cleaned."""
-
-
-@dataclass
-class AudioState:
-    video_id: str
-    status: str  # extracting, cleaning, done, failed
-    stage: str | None = None  # the module's stage while cleaning (analyzing, deciding, cleaning, measuring)
-    request: dict = field(default_factory=dict)  # mode, goal, agent, plan
-    report: dict = field(default_factory=dict)  # the module's analysis, decision, notes and result
-    error: str | None = None
-    updated: float = field(default_factory=time.time)
-
-    def to_api(self) -> dict:
-        return asdict(self)
-
-
-def audio_key(video_id: str, version: str) -> str:
-    return f"audio/{Path(video_id).name}/{version}.flac"
 
 
 async def extract_audio(path: Path) -> bytes:
@@ -97,39 +75,19 @@ class VideoAudio:
         registry: ModuleRegistry,
         client: httpx.AsyncClient,
     ) -> None:
-        self.database_path = database_path
+        self.states = AudioStates(database_path)
         self.library = library
         self.pictures = pictures
         self.registry = registry
         self.client = client
         self._tasks: set[asyncio.Task] = set()
-        with self._connect() as connection:
-            connection.execute(SCHEMA)
-
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database_path)
 
     # --- state ------------------------------------------------------------------------
     def state(self, video_id: str) -> AudioState | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT video_id, status, stage, request, report, error, updated FROM video_audio WHERE video_id = ?",
-                (video_id,),
-            ).fetchone()
-        if row is None:
-            return None
-        return AudioState(
-            row[0], row[1], row[2], json.loads(row[3] or "{}"), json.loads(row[4] or "{}"), row[5], row[6]
-        )
+        return self.states.get(video_id)
 
     def _save(self, state: AudioState) -> None:
-        state.updated = time.time()
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO video_audio VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (state.video_id, state.status, state.stage, json.dumps(state.request), json.dumps(state.report),
-                 state.error, state.updated),
-            )  # fmt: skip
+        self.states.save(state)
 
     def has(self, video_id: str, version: str) -> bool:
         return any(True for _ in self.pictures.keys(audio_key(video_id, version)))
@@ -138,9 +96,8 @@ class VideoAudio:
         return self.pictures.get(audio_key(video_id, version))
 
     def forget(self, video_id: str) -> None:
-        with self._connect() as connection:
-            connection.execute("DELETE FROM video_audio WHERE video_id = ?", (video_id,))
-        self.pictures.delete_prefix(f"audio/{Path(video_id).name}/")
+        self.states.delete(video_id)
+        self.pictures.delete_prefix(audio_prefix(video_id))
 
     # --- extraction -------------------------------------------------------------------
     async def extract(self, video: LibraryVideo) -> int:

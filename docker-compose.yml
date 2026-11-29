@@ -37,6 +37,9 @@ services:
   manager-api:
     build:
       context: ./manager/api
+      # the data layer (git submodule, https://github.com/marcomaggiotti/multivisiondbmanager)
+      additional_contexts:
+        db: ./packages/db
       args:
         # optional extras: "azure" for the picture store in Azure Blob Storage
         PIP_EXTRAS: ${MANAGER_PIP_EXTRAS:-}

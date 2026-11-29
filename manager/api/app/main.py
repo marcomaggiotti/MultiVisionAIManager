@@ -23,6 +23,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI
+from multivision_db import Database, create_picture_store
 
 from app.agents.capabilities import Services
 from app.api import (
@@ -47,21 +48,13 @@ from app.api.errors import register_error_handlers
 from app.config import Settings, get_settings
 from app.flows.engine import FlowRunner
 from app.history.recorder import UsageRecorder
-from app.history.store import UsageHistory
 from app.live import LiveSession, process_frame
-from app.media.annotated_video import CaptionStore
-from app.media.keypoint_tracks import KeypointTrackStore
 from app.media.library import VideoLibrary
-from app.media.picture_store import create_picture_store
-from app.media.snapshots import SnapshotLibrary
 from app.media.video_analysis import VideoAnalyses
 from app.media.video_audio import VideoAudio
-from app.media.video_notes import VideoNotes
 from app.modules import ModuleRegistry, load_modules
-from app.storage import HistoryStore
 from app.version import manager_version
 from app.vlm.client import VlmClient
-from app.vlm.documents import DocumentStore
 
 DOCKER_API_TIMEOUT_SECONDS = 30.0
 CONNECT_TIMEOUT_SECONDS = 5.0
@@ -94,18 +87,24 @@ def create_app(
         app.state.settings = settings
         app.state.http_client = http_client
         app.state.registry = ModuleRegistry(registered, http_client, settings.health_timeout)
-        app.state.store = HistoryStore(data_dir)
-        app.state.library = VideoLibrary(data_dir, app.state.store.database_path)
-        app.state.snapshots = SnapshotLibrary(data_dir, app.state.store.database_path)
-        app.state.keypoint_tracks = KeypointTrackStore(app.state.store.database_path)
-        app.state.history = UsageHistory(data_dir, app.state.store.database_path)
+        # the data: every table and the picture store (multivision_db, packages/db)
+        pictures = create_picture_store(
+            settings.picture_store, data_dir, settings.picture_database,
+            settings.azure_storage_connection_string, settings.azure_storage_container,
+        )  # fmt: skip
+        db = app.state.db = Database(data_dir, pictures)
+        app.state.store = db.history
+        app.state.library = VideoLibrary(data_dir, db.path)  # the videos table, and reading videos with ffmpeg
+        app.state.snapshots = db.snapshots
+        app.state.keypoint_tracks = db.keypoint_tracks
+        app.state.history = db.usage
         app.state.recorder = UsageRecorder(app.state.history)
-        app.state.prompts = DocumentStore(app.state.store.database_path, "prompt")
-        app.state.workflows = DocumentStore(app.state.store.database_path, "workflow")
-        app.state.pipelines = DocumentStore(app.state.store.database_path, "pipeline")
-        app.state.agent_systems = DocumentStore(app.state.store.database_path, "agent_system")
+        app.state.prompts = db.documents("prompt")
+        app.state.workflows = db.documents("workflow")
+        app.state.pipelines = db.documents("pipeline")
+        app.state.agent_systems = db.documents("agent_system")
         app.state.vlm = VlmClient(app.state.registry, http_client, settings.proxy_timeout, app.state.recorder)
-        app.state.flows = DocumentStore(app.state.store.database_path, "flow")
+        app.state.flows = db.documents("flow")
         app.state.services = Services(
             app.state.registry, http_client, app.state.vlm, app.state.library, app.state.recorder
         )
@@ -118,17 +117,15 @@ def create_app(
             yolo_url = await running_yolo_url(app.state.registry)
             return await process_frame(http_client, yolo_url, session, jpeg, confidence, source_time, video_clock=True)
 
-        app.state.pictures = create_picture_store(
-            settings.picture_store, data_dir, settings.picture_database,
-            settings.azure_storage_connection_string, settings.azure_storage_container,
-        )  # fmt: skip
-        app.state.video_notes = VideoNotes(app.state.store.database_path)
-        app.state.video_captions = CaptionStore(app.state.store.database_path)
+        app.state.pictures = db.pictures
+        app.state.video_notes = db.notes
+        app.state.video_captions = db.captions
+        app.state.frame_records = db.frame_records
         app.state.video_audio = VideoAudio(
-            app.state.store.database_path, app.state.library, app.state.pictures, app.state.registry, http_client
+            db.path, app.state.library, app.state.pictures, app.state.registry, http_client
         )
         app.state.video_analyses = VideoAnalyses(
-            data_dir, app.state.store.database_path, app.state.library, app.state.store,
+            data_dir, db.path, app.state.library, app.state.store,
             app.state.keypoint_tracks, analyse_frame, app.state.pictures,
         )  # fmt: skip
         background = [asyncio.create_task(app.state.registry.stop_idle_modules_forever())]

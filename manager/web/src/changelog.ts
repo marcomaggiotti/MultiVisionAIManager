@@ -4,6 +4,15 @@ export type Release = { version: string; date: string; title: string; changes: s
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.39.0", date: "2026-11-29", title: "🗄 The data layer in its own repository: multivisiondbmanager",
+    changes: [
+      "Every save, edit and query of the data now goes through multivision_db, kept in its own repository (github.com/marcomaggiotti/multivisiondbmanager, git submodule in packages/db): every table, the picture store and the frame record. The manager no longer writes SQL.",
+      "Same tables, same files: the data you have is used as it is, nothing to migrate.",
+      "New command line to manage the data: docker compose exec manager-api multivision-db info | tables | frame-record | backup | check [--fix] | pictures migrate --to azure.",
+      "multivision-db check finds what deleted videos left behind (analysis states, notes, captions, sounds, stored pictures) and --fix removes it; backup makes a consistent copy of the databases, even while the manager runs.",
+    ],
+  },
+  {
     version: "0.38.0", date: "2026-11-28", title: "🐱 A 3D cat that turns with the dancer",
     changes: [
       "🎬 Preview and exported videos: the cat is now 3D, built of shaded spheres and capsules on her keypoints: round striped body with a cream belly, big head with muzzle, pink nose, blinking green eyes and pointed ears, striped limbs with cream paws, a tail curling to one side.",

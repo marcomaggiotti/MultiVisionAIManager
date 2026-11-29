@@ -12,6 +12,7 @@ from typing import Annotated
 from fastapi import APIRouter, Body, Form, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
+from multivision_db import HistoryStore, KeypointTrackStore, RecordNotFoundError, TrackFrame
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
@@ -19,10 +20,8 @@ from app.api.dependencies import Library, Store
 from app.live.adjustments import shift_adjustments
 from app.media import ffmpeg
 from app.media.cutting import CutMode, cut_video, output_suffix, safe_file_name
-from app.media.keypoint_tracks import KeypointTrackStore, TrackFrame
 from app.media.library import LibraryVideo, VideoLibrary
 from app.media.video_analysis import AnalysisSettings, VideoAnalyses
-from app.storage import HistoryStore, RecordNotFoundError
 
 router = APIRouter(tags=["videos"])
 FRAME_MAX_SIDE = 1280

@@ -6,10 +6,10 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse
+from multivision_db import InvalidSnapshotError, SnapshotInfo, SnapshotLibrary
 from pydantic import BaseModel, Field
 
 from app.api.forms import parse_form_json
-from app.media.snapshots import InvalidSnapshotError, SnapshotInfo, SnapshotLibrary
 
 router = APIRouter(tags=["snapshots"])
 MAX_SNAPSHOT_BYTES = 25 * 1024 * 1024

@@ -6,12 +6,12 @@ import json
 
 import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from multivision_db import HistoryStore
 
 from app.api.dependencies import running_yolo_url
 from app.http_errors import describe_http_error
 from app.live import ComparisonSession, process_pair
 from app.modules import ModuleRegistry
-from app.storage import HistoryStore
 
 router = APIRouter(tags=["compare"])
 DEFAULT_DETECTION_CONFIDENCE = 0.3

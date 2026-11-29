@@ -12,10 +12,10 @@ import re
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response
+from multivision_db import DocumentStore
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.agents.tools import TOOL_NAMES
-from app.vlm.documents import DocumentStore
 
 router = APIRouter(tags=["agent systems"])
 MAX_AGENTS = 8

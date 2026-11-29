@@ -6,11 +6,11 @@ from typing import Annotated
 
 import httpx
 from fastapi import Depends, HTTPException, Request
+from multivision_db import HistoryStore
 
 from app.config import Settings
 from app.media.library import VideoLibrary
 from app.modules import ModuleRegistry, RegisteredModule
-from app.storage import HistoryStore
 
 
 def get_settings(request: Request) -> Settings:

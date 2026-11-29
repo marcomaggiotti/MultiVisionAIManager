@@ -9,7 +9,8 @@ from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from app.storage import new_id
+from multivision_db import new_id
+
 from app.vlm.inputs import Pictures
 
 

@@ -4,17 +4,16 @@ from __future__ import annotations
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from multivision_db import InvalidSnapshotError, RecordNotFoundError
 
 from app.agents.capabilities import CapabilityError
 from app.agents.chat_models import ModelUnavailableError
 from app.flows.engine import InvalidFlowError, RunNotFoundError
 from app.imaging import InvalidImageError
 from app.media.ffmpeg import FfmpegMissingError, VideoError
-from app.media.snapshots import InvalidSnapshotError
 from app.media.video_audio import AudioError
 from app.media.video_comparison import ComparisonError
 from app.modules import LaunchError
-from app.storage import RecordNotFoundError
 from app.vlm.client import VlmError
 from app.vlm.inputs import InvalidInputError
 

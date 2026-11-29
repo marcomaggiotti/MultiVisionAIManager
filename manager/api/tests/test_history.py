@@ -5,10 +5,10 @@ from __future__ import annotations
 import io
 import json
 
+import multivision_db.usage as history_store
 import pytest
 from PIL import Image
 
-import app.history.store as history_store
 from tests.test_agents_and_flows import MODULES, Modules
 from tests.test_manager import ARABESQUE, jpg
 

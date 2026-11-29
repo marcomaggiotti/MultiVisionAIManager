@@ -3,7 +3,7 @@
 Every frame of the video (at ``fps``, at most ``MAX_FRAMES``) goes through the same
 pipeline as the live studio (YOLO pose → main dancer → smoothing → ballet evaluation →
 movements and corrections), in video time. The result goes to the picture store
-(a database now, Azure Blob Storage later: see ``picture_store.py``):
+(a database now, Azure Blob Storage later: ``multivision_db.pictures``):
 
     analyses/<video id>.json            every frame's result, movements, comments
     frames/<video id>/<run>/<N>.jpg     the analysed pictures (for the studio)
@@ -13,8 +13,9 @@ movements and corrections), in video time. The result goes to the picture store
 the keypoint track (``video_keypoints``, read by the Analysis tab) and a session
 (Sessions tab). The live studio only loads and plays this: it analyses nothing.
 Videos are analysed one at a time, in the order they were added; the state of each
-(queued, running with its progress, done, failed) is kept in SQLite so it survives a
-restart, and an interrupted analysis starts again.
+(queued, running with its progress, done, failed) is kept in the ``video_analyses`` table
+(``multivision_db.AnalysisStates``) so it survives a restart, and an interrupted analysis
+starts again.
 """
 
 from __future__ import annotations
@@ -23,28 +24,22 @@ import asyncio
 import json
 import logging
 import shutil
-import sqlite3
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from multivision_db import AnalysisRecord, AnalysisStates, HistoryStore, KeypointTrackStore, TrackFrame
+from multivision_db.pictures import JPEG, JSON, PictureStore, analysis_key, frame_key, frames_prefix
+
 from app.live.adjustments import KeypointAdjustment
 from app.live.session import LiveSession, LiveSettings
 from app.media import ffmpeg
-from app.media.keypoint_tracks import KeypointTrackStore, TrackFrame
 from app.media.library import LibraryVideo, VideoLibrary
-from app.media.picture_store import JPEG, JSON, PictureStore
-from app.storage import HistoryStore
 
 logger = logging.getLogger(__name__)
 
-SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS video_analyses ("
-    "video_id TEXT PRIMARY KEY, status TEXT, progress REAL, frames INTEGER, error TEXT, "
-    "settings TEXT, updated REAL)"
-)
 MAX_FRAMES = 1500  # a long video is sampled more sparsely
 MAX_SIDE = 640  # analysed pictures, like the live studio's default resolution
 JPEG_QUALITY = 3  # ffmpeg's mjpeg scale: 2 (best) to 31
@@ -148,60 +143,36 @@ class VideoAnalyses:
     ) -> None:
         self.legacy_folder = data_dir / "analyses"  # before the picture store (imported at start)
         self.pictures = pictures
-        self.database_path = database_path
+        self.records = AnalysisStates(database_path)
         self.library = library
         self.store = store
         self.tracks = tracks
         self.analyse_frame = analyse_frame
         self._queue: asyncio.Queue[str] = asyncio.Queue()
         self._lock = threading.Lock()  # analysis.json is also updated by keypoint adjustments
-        with self._connect() as connection:
-            connection.execute(SCHEMA)
-
-    def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(self.database_path)
 
     # --- state ----------------------------------------------------------------------
     def state(self, video_id: str) -> AnalysisState | None:
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT video_id, status, progress, frames, error, settings, updated FROM video_analyses "
-                "WHERE video_id = ?",
-                (video_id,),
-            ).fetchone()
-        if row is None:
+        record = self.records.get(video_id)
+        if record is None:
             return None
-        settings = AnalysisSettings(**json.loads(row[5] or "{}"))
-        return AnalysisState(row[0], row[1], row[2], row[3], row[4], settings, row[6])
+        settings = AnalysisSettings(**record.settings)
+        return AnalysisState(record.video_id, record.status, record.progress, record.frames, record.error, settings,
+                             record.updated)  # fmt: skip
 
     def states(self) -> dict[str, AnalysisState]:
-        with self._connect() as connection:
-            ids = [row[0] for row in connection.execute("SELECT video_id FROM video_analyses")]
-        return {video_id: state for video_id in ids if (state := self.state(video_id))}
+        return {video_id: state for video_id in self.records.all() if (state := self.state(video_id))}
 
     def _save_state(self, state: AnalysisState) -> None:
-        state.updated = time.time()
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO video_analyses VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    state.video_id, state.status, state.progress, state.frames, state.error,
-                    json.dumps(asdict(state.settings)), state.updated,
-                ),
-            )  # fmt: skip
+        saved = self.records.save(AnalysisRecord(state.video_id, state.status, state.progress, state.frames,
+                                                 state.error, asdict(state.settings)))  # fmt: skip
+        state.updated = saved.updated
 
     # --- what is stored in the picture store ------------------------------------------
-    @staticmethod
-    def result_key(video_id: str) -> str:
-        return f"analyses/{Path(video_id).name}.json"
-
-    @staticmethod
-    def frames_prefix(video_id: str, run: str | None = None) -> str:
-        return f"frames/{Path(video_id).name}/" + (f"{run}/" if run else "")
-
-    @classmethod
-    def frame_key(cls, video_id: str, run: str, index: int) -> str:
-        return f"{cls.frames_prefix(video_id, Path(run).name)}{int(index)}.jpg"
+    # the keys (named by the data layer): analyses/<video>.json, frames/<video>/<run>/<index>.jpg
+    result_key = staticmethod(analysis_key)
+    frames_prefix = staticmethod(frames_prefix)
+    frame_key = staticmethod(frame_key)
 
     def result_bytes(self, video_id: str) -> bytes | None:
         """The stored analysis (JSON), or None when the video is not analysed."""
@@ -263,8 +234,7 @@ class VideoAnalyses:
 
     def forget(self, video_id: str) -> None:
         """The video was deleted: its analysis goes too."""
-        with self._connect() as connection:
-            connection.execute("DELETE FROM video_analyses WHERE video_id = ?", (video_id,))
+        self.records.delete(video_id)
         with self._lock:
             self.pictures.delete_prefix(self.result_key(video_id))
             self.pictures.delete_prefix(self.frames_prefix(video_id))

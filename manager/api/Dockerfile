@@ -3,6 +3,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 MANAGER_DATA
 WORKDIR /srv
 # ffmpeg cuts videos (Live studio → Cut video).
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+# the data layer first (packages/db, given as the "db" build context by docker-compose.yml;
+# by hand: docker build --build-context db=../../packages/db .)
+COPY --from=db pyproject.toml README.md LICENSE /srv/db/
+COPY --from=db multivision_db /srv/db/multivision_db
+RUN pip install /srv/db
 COPY pyproject.toml ./
 COPY app ./app
 # PIP_EXTRAS=azure adds the Azure Blob Storage picture store

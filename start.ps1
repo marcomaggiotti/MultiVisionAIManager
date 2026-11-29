@@ -9,6 +9,8 @@
 #   modules/clip  = https://github.com/marcomaggiotti/visual-semantic-engine
 #   modules/vlm   = https://github.com/marcomaggiotti/vlm_hub_engine
 #   modules/audio = https://github.com/marcomaggiotti/audio_clean_service
+# and the data layer the manager is built with:
+#   packages/db   = https://github.com/marcomaggiotti/multivisiondbmanager
 param([switch]$Cpu, [switch]$Update, [switch]$Down)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -33,6 +35,15 @@ foreach ($module in @("yolo", "clip", "vlm", "audio")) {
         Write-Host "Updating modules/$module to the latest commit of its branch..."
         git submodule update --init --remote "modules/$module"
     }
+}
+if (-not (Test-Path "packages/db/pyproject.toml")) {
+    Write-Host "Downloading the data layer into packages/db..."
+    git submodule update --init --recursive "packages/db"
+    if ($LASTEXITCODE -ne 0) { throw "could not download packages/db (see the git message above)" }
+}
+if ($Update) {
+    Write-Host "Updating packages/db to the latest commit of its branch..."
+    git submodule update --init --remote "packages/db"
 }
 
 if (-not (Test-Path ".env")) { Copy-Item ".env.example" ".env" }

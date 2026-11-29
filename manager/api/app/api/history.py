@@ -7,8 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.responses import FileResponse
-
-from app.history.store import UsageHistory
+from multivision_db import UsageHistory
 
 router = APIRouter(tags=["history"])
 

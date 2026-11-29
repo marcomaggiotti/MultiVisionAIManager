@@ -9,17 +9,17 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from multivision_db import RecordNotFoundError
+from multivision_db.notes import MAX_NOTE_CHARACTERS, VideoNotes
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.dependencies import Library
 from app.ballet.limb_motion import DEFAULT_MIN_DURATION, DEFAULT_THRESHOLD, LIMBS, analyse_limbs
 from app.media import annotated_video
 from app.media.cat_pose import cat_track as build_cat_track
-from app.media.frame_record import FrameRecords
+from app.media.frame_record import frame_record as frame_record_of
 from app.media.video_audio import AGENTS, GOALS, AudioError, VideoAudio
 from app.media.video_comparison import temporary_target
-from app.media.video_notes import MAX_NOTE_CHARACTERS, VideoNotes
-from app.storage import RecordNotFoundError
 
 router = APIRouter(tags=["video notes and audio"])
 
@@ -307,6 +307,4 @@ def frame_record(
     """The analysed frame nearest to ``t``, as the databases hold it: one section per table
     (database file, table, query, rows), from the video's row to the frame's keypoints,
     corrections, notes, caption tags, snapshots and limb movement."""
-    state = request.app.state
-    records = FrameRecords(state.store.database_path, state.library, state.pictures, state.video_analyses)
-    return records.frame_record(video_id, t)
+    return frame_record_of(request.app.state.frame_records, video_id, t)

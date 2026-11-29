@@ -8,13 +8,13 @@ from dataclasses import replace
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Form, Request, Response, UploadFile
+from multivision_db import DocumentStore
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import Library
 from app.api.forms import parse_form_json, pictures_to_api
 from app.flows.graph import FlowGraph
 from app.vlm.client import AskOptions, VlmClient, VlmError
-from app.vlm.documents import DocumentStore
 from app.vlm.inputs import AnalysedFramesInput, VideoInput, load_pictures
 from app.vlm.templating import render
 

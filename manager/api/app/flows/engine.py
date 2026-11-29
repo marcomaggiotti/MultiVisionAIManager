@@ -21,6 +21,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.errors import GraphRecursionError
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
+from multivision_db import DocumentStore
 
 from app.agents.capabilities import Capabilities, CapabilityError, Services
 from app.flows.catalog import CATALOG
@@ -28,7 +29,6 @@ from app.flows.graph import MAX_STEPS, FlowGraph, FlowNode
 from app.flows.nodes import FlowEnvironment, NodeCall
 from app.flows.runs import FlowRun, RunStatus, Step
 from app.vlm.client import VlmError
-from app.vlm.documents import DocumentStore
 from app.vlm.inputs import Pictures
 
 MAX_KEPT_RUNS = 30
