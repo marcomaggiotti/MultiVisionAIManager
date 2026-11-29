@@ -33,6 +33,8 @@ fi
 #   modules/clip = https://github.com/marcomaggiotti/visual-semantic-engine
 #   modules/vlm  = https://github.com/marcomaggiotti/vlm_hub_engine
 #   modules/audio = https://github.com/marcomaggiotti/audio_clean_service
+# and the data layer the manager is built with:
+#   packages/db  = https://github.com/marcomaggiotti/multivisiondbmanager
 git submodule sync --recursive  # a pull may have added a module to .gitmodules
 for module in yolo clip vlm audio; do
   if [ ! -f "modules/$module/Dockerfile" ]; then
@@ -44,6 +46,14 @@ for module in yolo clip vlm audio; do
     git submodule update --init --remote "modules/$module"
   fi
 done
+if [ ! -f packages/db/pyproject.toml ]; then
+  echo "Cloning the data layer into packages/db..."
+  git submodule update --init --recursive packages/db
+fi
+if $update; then
+  echo "Updating packages/db to the latest commit of its branch..."
+  git submodule update --init --remote packages/db
+fi
 
 [ -f .env ] || cp .env.example .env
 # Group that owns the Docker socket, so the manager may launch the modules.

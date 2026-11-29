@@ -7,12 +7,12 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Body, File, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
+from multivision_db import HistoryStore
 
 from app.api.dependencies import HttpClient, Registry, Store, running_yolo_url
 from app.http_errors import describe_http_error
 from app.live import LiveSession, process_frame
 from app.modules import ModuleRegistry
-from app.storage import HistoryStore
 
 router = APIRouter(tags=["live"])
 DEFAULT_DETECTION_CONFIDENCE = 0.3

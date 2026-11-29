@@ -13,6 +13,7 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from langgraph.types import interrupt
+from multivision_db import DocumentStore
 
 from app.agents.capabilities import Capabilities, CapabilityError
 from app.agents.chat_models import create_chat_model, describe_model
@@ -20,7 +21,6 @@ from app.agents.executor import run_agent
 from app.agents.tools import build_tools
 from app.flows.runs import Step
 from app.vlm.client import AskOptions
-from app.vlm.documents import DocumentStore
 from app.vlm.templating import render
 
 CONTEXT_VALUE_MAX_CHARACTERS = 400

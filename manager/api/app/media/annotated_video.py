@@ -3,7 +3,8 @@
 The captions are proposed from the limbs YOLO sees moving (``limb_motion``), one per
 moment, and can be rewritten or removed; the edited track is saved with the video. Each
 caption appears ``anticipation`` seconds before its movement starts (2 s by default), so
-the viewer is told what comes next, and stays until it ends.
+the viewer is told what comes next, and stays until it ends. The tracks are kept by the data
+layer (``multivision_db.CaptionStore``, table ``video_captions``).
 
 The annotated video is the analysed pictures with the skeleton (the moving limbs lit up in
 their colour) and the captions at the bottom of the picture, encoded as an MP4 with the
@@ -16,9 +17,6 @@ from __future__ import annotations
 
 import asyncio
 import io
-import json
-import sqlite3
-import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -30,7 +28,6 @@ from app.media.cat import CatPose, draw_cat, hide_dancer
 from app.media.cat_pose import cat_track
 from app.media.video_comparison import VISIBLE, _font, draw_skeleton
 
-SCHEMA = "CREATE TABLE IF NOT EXISTS video_captions (video_id TEXT PRIMARY KEY, data TEXT, updated REAL)"
 DEFAULT_ANTICIPATION = 2.0
 ANNOTATED_ORIGIN = "annotated"
 LIMB_LABELS = {limb.id: limb.label for limb in LIMBS}
@@ -74,29 +71,6 @@ def caption_progress(caption: dict, seconds: float, anticipation: float) -> floa
     (the same as the studio's preview, ``manager/web/src/live/Karaoke.tsx``)."""
     shown_from = caption["start"] - anticipation
     return min(1.0, max(0.0, (seconds - shown_from) / max(MIN_SUNG_SECONDS, caption["end"] - shown_from)))
-
-
-class CaptionStore:
-    def __init__(self, database_path: Path) -> None:
-        self.database_path = database_path
-        with sqlite3.connect(database_path) as connection:
-            connection.execute(SCHEMA)
-
-    def get(self, video_id: str) -> dict | None:
-        with sqlite3.connect(self.database_path) as connection:
-            row = connection.execute("SELECT data FROM video_captions WHERE video_id = ?", (video_id,)).fetchone()
-        return json.loads(row[0]) if row else None
-
-    def save(self, video_id: str, track: dict) -> dict:
-        with sqlite3.connect(self.database_path) as connection:
-            connection.execute(
-                "INSERT OR REPLACE INTO video_captions VALUES (?, ?, ?)", (video_id, json.dumps(track), time.time())
-            )
-        return track
-
-    def delete(self, video_id: str) -> None:
-        with sqlite3.connect(self.database_path) as connection:
-            connection.execute("DELETE FROM video_captions WHERE video_id = ?", (video_id,))
 
 
 # --- drawing --------------------------------------------------------------------------

@@ -9,10 +9,9 @@ from collections import Counter
 from urllib.parse import urlparse
 
 import httpx
+from multivision_db import ModuleCall, UsageHistory
 from PIL import Image, UnidentifiedImageError
 from starlette.requests import Request
-
-from app.history.store import ModuleCall, UsageHistory
 
 THUMBNAIL_SIDE = 480
 MAX_LIST_ITEMS = 40  # longer lists (embeddings, token scores) are shortened in the stored answer

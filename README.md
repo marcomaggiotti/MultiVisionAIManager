@@ -295,11 +295,50 @@ per-frame calls are not listed: they are kept in its sessions).
 API: `GET /api/history?module&source&q&hours&limit&offset`, `GET /api/history/stats`,
 `GET/DELETE /api/history/{id}`, `/picture`, `DELETE /api/history?module=`.
 
-### Picture store: a database now, Azure later
+### The data layer: multivision_db (packages/db)
 
-The pictures of the analysed frames and the analyses are kept in a **picture store**, a
-key → bytes store (`frames/<video id>/<run>/<n>.jpg`, `analyses/<video id>.json`) with two
-interchangeable implementations ([`picture_store.py`](manager/api/app/media/picture_store.py)):
+Every save, edit and query of the manager's data goes through **`multivision_db`**, the data
+layer, kept in its own repository,
+[multivisiondbmanager](https://github.com/marcomaggiotti/multivisiondbmanager) (git
+submodule in `packages/db`, installed into the manager's image). The manager never writes
+SQL: it uses the layer's stores, opened together by `Database(data_dir, pictures)` in
+`main.py`. The video library, the video analysis and the audio keep their processing (ffmpeg,
+YOLO, the audio module) in the manager and their records in the layer.
+
+| Store | Table(s) | Holds |
+| --- | --- | --- |
+| `videos` | `videos` + `videos/` files | the library (the manager's `VideoLibrary` adds reading the video with ffmpeg) |
+| `analysis_states` | `video_analyses` | each video's background analysis: state, progress, settings |
+| `keypoint_tracks` | `video_keypoints` | the dancer's keypoints at each analysed moment |
+| `history` | `analyses`, `live_sessions`, `keypoint_adjustments` | picture analyses, live sessions, keypoints corrected by hand |
+| `notes`, `captions` | `video_notes`, `video_captions` | notes on moments, caption tracks and their tags |
+| `audio_states` | `video_audio` | a video's sound: extracted, cleaned, the report |
+| `snapshots`, `usage`, `documents(kind)` | `snapshots`, `module_calls`, `documents` | snapshots, the History tab, prompts / workflows / pipelines / agent systems / flows |
+| `pictures` | `pictures` (own database) or Azure Blob | analysed frames' pictures, analysis documents, sounds |
+| `frame_records` | all of the above | everything stored about one frame (Analysis → 🗄 Frame record) |
+
+The data is in the `manager-data` volume (`/data`): `manager.sqlite3` (every table but the
+pictures'), `pictures.sqlite3` (the picture store), and the `videos/`, `snapshots/`,
+`history/` folders. The layer's README has the schema and how the tables are linked (a
+video's id, its media key `name|size`, the time in the video).
+
+**Managing the data**: the layer's command line, in the manager's container:
+
+```bash
+docker compose exec manager-api multivision-db info             # what each database holds
+docker compose exec manager-api multivision-db tables           # every table: use, columns, rows
+docker compose exec manager-api multivision-db frame-record <video id> 2.667
+docker compose exec manager-api multivision-db backup /data/backups/today   # consistent copy
+docker compose exec manager-api multivision-db check            # integrity, leftovers of deleted videos
+docker compose exec manager-api multivision-db check --fix      # remove those leftovers
+```
+
+#### Picture store: a database now, Azure later
+
+The pictures of the analysed frames, the analyses and the sounds are kept in a **picture
+store**, a key → bytes store (`frames/<video id>/<run>/<n>.jpg`, `analyses/<video id>.json`,
+`audio/<video id>/<version>.flac`) with two interchangeable implementations
+(`multivision_db.pictures`):
 
 | `MANAGER_PICTURE_STORE` | Where | Notes |
 | --- | --- | --- |
@@ -315,12 +354,12 @@ Moving to Azure later (nothing else changes):
 ```bash
 # .env: MANAGER_PIP_EXTRAS=azure and MANAGER_AZURE_STORAGE_CONNECTION_STRING=<connection string>
 docker compose up -d --build manager-api
-docker compose exec manager-api python -m app.media.picture_store migrate --to azure
+docker compose exec manager-api multivision-db pictures migrate --to azure
 # .env: MANAGER_PICTURE_STORE=azure, then
 docker compose up -d manager-api
 ```
 
-`python -m app.media.picture_store info` tells what the configured store holds.
+`multivision-db pictures info` tells what the configured store holds.
 
 ## Admin: AI workflow builder and LangChain agents
 
@@ -640,7 +679,7 @@ so a reload always gets the new build.
 
 ## Run it
 
-> **After a `git pull` that adds a module** (e.g. `modules/audio`), its folder stays empty
+> **After a `git pull` that adds a module** (e.g. `modules/audio`, or the data layer `packages/db`), its folder stays empty
 > until the submodules are downloaded, and the build fails with *failed to read dockerfile:
 > open Dockerfile: no such file or directory*. Run `git submodule sync` then
 > `git submodule update --init --recursive`, or simply `./start.sh` / `.\start.ps1`, which do it.
@@ -660,8 +699,10 @@ needed, idle stop for the VLM). The YOLO, CLIP and VLM modules are the
 [detect_image_engine](https://github.com/marcomaggiotti/detect_image_engine),
 [visual-semantic-engine](https://github.com/marcomaggiotti/visual-semantic-engine) and
 [vlm_hub_engine](https://github.com/marcomaggiotti/vlm_hub_engine) repositories,
-included as git submodules in `modules/yolo`, `modules/clip`, `modules/vlm` and `modules/audio` (`--recursive` clones them; otherwise run
-`git submodule update --init` once, or use `./start.sh`, which does it).
+included as git submodules in `modules/yolo`, `modules/clip`, `modules/vlm` and `modules/audio`,
+and the manager is built with the data layer, [multivisiondbmanager](https://github.com/marcomaggiotti/multivisiondbmanager)
+in `packages/db` (`--recursive` clones them; otherwise run `git submodule update --init` once,
+or use `./start.sh` / `.\start.ps1`, which do it).
 
 ### GPU, PyTorch and CUDA versions
 
@@ -705,11 +746,12 @@ The manager launches the modules as local processes with `modules.local.json`:
 ```bash
 git submodule update --init modules/yolo modules/clip modules/vlm
 pip install -e "modules/yolo[ultralytics]" -e modules/clip -e modules/vlm
+git submodule update --init packages/db && pip install -e packages/db     # the data layer
 cd manager/api && pip install -e ".[dev]" && MANAGER_REGISTRY=../../modules.local.json uvicorn app.main:app --port 8080
 cd manager/web && npm install && npm run dev      # http://localhost:5173
 ```
 
-Tests: `pytest` in `manager/api`, `modules/clip`, `modules/vlm` and `modules/yolo`.
+Tests: `pytest` in `manager/api`, `packages/db`, `modules/clip`, `modules/vlm` and `modules/yolo`.
 The CLIP and VLM suites build tiny random models offline, so they exercise the real
 `transformers` / `peft` code paths without downloads.
 
@@ -725,15 +767,15 @@ manager/api/app/            hub (FastAPI)
                             adjustments, videos (library, cutting), vlm (prompts), flows (AI workflows,
                             runs), agents
   modules/                  module registry and launchers (Docker, local process)
-  media/                    ffmpeg helpers, video library, cutting, video analysis, picture store
+  media/                    ffmpeg helpers, video library (reading videos), cutting, video analysis,
+                            audio, annotated videos, the 3D cat, frame records (+ limb movement)
   vlm/                      VLM client, frames of a video, prompts, conditions, templating
   agents/                   LangChain: capabilities, tools, VlmChatModel, agent loop (native / ReAct)
   flows/                    AI workflows: catalog, node executors, graph, LangGraph engine
   ballet/                   keypoints, measurements, movements, recognition, feedback, motion
   live/                     real-time sessions: smoothing, movement tracking, correction log
   analysis/                 multi-module pipeline, VLM context, evidence fusion
-  history/                  record and search every module call (History tab)
-  storage.py                analysis history (SQLite)
+  history/                  record every module call (History tab; stored by the data layer)
 manager/web/                React app: pages/LiveStudio + live/, Compare + compare/, Library + library/,
                             VlmStudio + vlm/ (workflow editor), Admin + admin/ (AI workflow builder,
                             agents), Analyze, Dashboard (modules), studios
@@ -741,6 +783,8 @@ modules/clip/               CLIP module = visual-semantic-engine (git submodule)
 modules/audio/              audio cleaning module = audio_clean_service (git submodule)
 modules/vlm/                VLM module = vlm_hub_engine (git submodule)
 modules/yolo/               YOLO module = detect_image_engine (git submodule)
+packages/db/                the data layer = multivisiondbmanager (git submodule): every table, the picture
+                            store, the multivision-db command line
 ```
 
 ## Next steps

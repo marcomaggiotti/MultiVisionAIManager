@@ -8,12 +8,12 @@ import uuid
 
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
+from multivision_db import RecordNotFoundError
 from pydantic import BaseModel, Field
 
 from app.api.dependencies import Library
 from app.ballet.comparison import MirrorMode
 from app.media import video_comparison as comparing
-from app.storage import RecordNotFoundError
 
 router = APIRouter(tags=["video comparison"])
 
