@@ -359,7 +359,8 @@ export function VideoKeypoints({ focus = null }: { focus?: FrameFocus | null }) 
               {recordOpen && video && (
                 <FrameRecord videoId={video.id} seconds={current.source_time} onClose={() => setRecordOpen(false)}
                   onPrevious={selected > 0 ? () => setSelected(selected - 1) : null}
-                  onNext={selected < frames.length - 1 ? () => setSelected(selected + 1) : null} />
+                  onNext={selected < frames.length - 1 ? () => setSelected(selected + 1) : null}
+                  onSaved={() => void load(video, start, end, current.source_time)} />
               )}
               {editing && (
                 <KeypointEditor imageSrc={frameUrl(video.id, current.source_time, editorSide)} keypoints={current.keypoints}

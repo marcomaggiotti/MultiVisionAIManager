@@ -161,7 +161,10 @@ persist are written to the feedback log, with the time, so you can jump back to 
   `video_audio`) and `pictures.sqlite3` (`pictures`: the frame's JPEG and the analysis
   document, whose `frames[i]` is the frame). The limbs' movement at the frame is computed and
   marked so. Keypoints show as a table, timestamps with their date; picture bytes by their
-  size. API: `GET /api/videos/{id}/frame-record?t=<seconds>`.
+  size. The panels can be **reordered** (drag, or ↑ ↓) and collapsed (kept in the
+  browser), and values **edited** in place: a video's name and notes, the frame's note, a
+  snapshot's notes, a session's title, the 17 keypoints (saved as a correction of the frame,
+  so the analysis follows); ids, times and computed values stay read-only. API: `GET /api/videos/{id}/frame-record?t=<seconds>`.
 - **Snapshot library**: every snapshot is saved in the manager (the clean frame, with its
   video, time, recognised movement and corrections): *Library → 📷 Snapshots* to view,
   annotate, download, delete or open one in YOLO, CLIP or the VLM; those tabs (and the VLM /

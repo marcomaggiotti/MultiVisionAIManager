@@ -561,3 +561,14 @@ pre.architecture { font-size: 11px; line-height: 1.45; overflow-x: auto; backgro
   .frame-record-layout { grid-template-columns: 1fr; }
   .frame-record-side, .frame-record-body { overflow: visible; }
 }
+
+/* frame record: moving panels, editing values */
+.db-handle { cursor: grab; color: var(--muted); user-select: none; padding: 0 2px; }
+.db-section.dragging, .db-toc.dragging { opacity: .45; }
+.db-toc[draggable] { cursor: grab; }
+.db-editable { display: inline-flex; align-items: baseline; gap: 6px; }
+.db-edit { padding: 0 4px; font-size: 11px; border: 0; background: none; color: var(--muted); opacity: .5; cursor: pointer; }
+.db-editable:hover .db-edit, .db-edit:focus { opacity: 1; color: var(--accent); }
+.db-editing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; width: 100%; }
+.db-editing input, .db-editing textarea { flex: 1; min-width: 200px; font-size: 12px; }
+.db-number { width: 78px; padding: 1px 4px; font-size: 11px; }
