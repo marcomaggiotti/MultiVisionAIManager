@@ -6,7 +6,6 @@ import json
 
 import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
-from multivision_db import HistoryStore
 
 from app.api.dependencies import running_yolo_url
 from app.http_errors import describe_http_error
@@ -37,7 +36,6 @@ async def compare_websocket(websocket: WebSocket) -> None:
     app = websocket.app
     registry: ModuleRegistry = app.state.registry
     client: httpx.AsyncClient = app.state.http_client
-    store: HistoryStore = app.state.store
     session = ComparisonSession()
     detection_confidence = DEFAULT_DETECTION_CONFIDENCE
     next_reference_time: float | None = None
@@ -69,7 +67,7 @@ async def compare_websocket(websocket: WebSocket) -> None:
                 next_reference_time = command.get("reference_time")
             elif kind == "reference":
                 media_key = command.get("media_key")
-                adjustments = store.list_adjustments(media_key) if media_key else []
+                adjustments = websocket.app.state.video_analyses.corrections(media_key) if media_key else []
                 session.use_reference(media_key, adjustments)
                 await websocket.send_json(
                     {"type": "reference", "media_key": media_key, "adjustments": [a.source_time for a in adjustments]}

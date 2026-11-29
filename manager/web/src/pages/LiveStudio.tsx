@@ -221,7 +221,7 @@ export default function LiveStudio() {
             <dt>Discipline</dt><dd>Classical ballet</dd>
             <dt>Session</dt><dd className="mono">{live.session ?? "—"}</dd>
             <dt>Status</dt><dd>{analysing ? <><span className="live-dot" /> analysing {Math.round((live.progress ?? 0) * 100)} %</> : isLive ? <><span className="live-dot" /> live</> : chosenVideo ? "analysed video" : live.status}</dd>
-            <dt>Speed</dt><dd>{isLive ? `${live.fps.toFixed(1)} fps` : "—"}{latest ? ` · ${latest.result.latency_ms.total} ms` : ""}</dd>
+            <dt>Speed</dt><dd>{isLive ? `${live.fps.toFixed(1)} fps` : "—"}{latest?.result.latency_ms ? ` · ${latest.result.latency_ms.total} ms` : ""}</dd>
             <dt>Model</dt><dd className="mono small">{latest?.result.model?.split("/").pop() ?? "—"}</dd>
             <dt>Adjusted</dt><dd title="Moments of this video whose keypoints were corrected by hand (applied when the video is analysed)">
               {live.adjustedTimes.length ? `${live.adjustedTimes.length} saved moment${live.adjustedTimes.length > 1 ? "s" : ""}` : "—"}</dd>

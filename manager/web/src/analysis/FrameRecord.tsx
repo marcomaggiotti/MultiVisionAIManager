@@ -12,7 +12,7 @@ import { saveAdjustment } from "../live/adjustments";
 type Section = { database: string; table: string; holds: string; query: string; rows: Record<string, unknown>[]; key: string[] };
 type Record_ = {
   video: LibraryVideo; seconds: number; index: number | null; run: string | null; picture_url: string | null;
-  databases: { main: string; pictures: string }; sections: Section[];
+  databases: { main: string; media: string }; sections: Section[];
 };
 
 const TIME_COLUMNS = new Set(["created", "updated", "saved"]); // seconds since 1970
@@ -24,7 +24,7 @@ const ORDER_KEY = "frameRecord.order", COLLAPSED_KEY = "frameRecord.collapsed"; 
 type Editors = { fields: Record<string, (value: string) => Promise<unknown>>; keypoints?: (points: number[][]) => Promise<unknown> };
 const NO_EDIT: Editors = { fields: {} };
 
-function editorsFor(section: Section, row: Record<string, unknown>): Editors {
+function editorsFor(section: Section, row: Record<string, unknown>, record: Record_): Editors {
   switch (section.table) {
     case "videos":
       return { fields: {
@@ -37,9 +37,11 @@ function editorsFor(section: Section, row: Record<string, unknown>): Editors {
       return { fields: { notes: (value) => api(`/api/snapshots/${row.id}`, json("PATCH", { notes: value })) } };
     case "live_sessions":
       return { fields: { title: (value) => api(`/api/live/sessions/${row.id}`, json("PATCH", { title: value })) } };
-    case "video_keypoints":
-    case "keypoint_adjustments":
-      return { fields: {}, keypoints: (points) => saveAdjustment(String(row.media_key), Number(row.source_time), points, (row.image as { width: number; height: number } | null) ?? null) };
+    case "frames": { // a correction of the frame (its own keypoints from now on, YOLO's kept beside)
+      const analysis = record.sections.find((other) => other.table === "analysis")?.rows[0];
+      const image = analysis?.width ? { width: Number(analysis.width), height: Number(analysis.height) } : null;
+      return { fields: {}, keypoints: (points) => saveAdjustment(record.video.media_key, Number(row.source_time), points, image) };
+    }
     default:
       return NO_EDIT;
   }
@@ -177,7 +179,7 @@ function Value({ name, value, depth, editors = NO_EDIT }: { name: string; value:
     return <span className="mono">{Number.isInteger(value) ? value : Number(value.toFixed(4))}</span>;
   }
   if (typeof value === "string") return <span className="db-text">{value || <span className="muted">(empty)</span>}</span>;
-  if (isKeypoints(value)) return <KeypointsTable points={value} save={depth === 0 ? editors.keypoints : undefined} />;
+  if (isKeypoints(value)) return <KeypointsTable points={value} save={depth === 0 && name === "keypoints" ? editors.keypoints : undefined} />;
   if (Array.isArray(value) && value.every(isPlain)) {
     return value.length ? <span className="mono">[{value.map((item) => JSON.stringify(item)).join(", ")}]</span> : <span className="muted">[ ]</span>;
   }
@@ -248,7 +250,7 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
   const [pictureVersion, setPictureVersion] = useState(0); // a replaced picture: its URL changes, the browser fetches it again
   // an edit is saved, then the record (and the page behind) are read again
   const editorsOf = (section: Section) => (row: Record<string, unknown>): Editors => {
-    const safe = editorsFor(section, row);
+    const safe = record ? editorsFor(section, row, record) : NO_EDIT;
     const editors: Editors = raw ? { fields: { ...rawEditors(section, row).fields, ...safe.fields }, keypoints: safe.keypoints } : safe;
     const after = <T,>(save: (value: T) => Promise<unknown>) => async (value: T) => { await save(value); await reload(); onSaved?.(); };
     return {
@@ -256,8 +258,9 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
       keypoints: editors.keypoints && after(editors.keypoints),
     };
   };
-  const replacePicture = async (key: string, file: File) => {
-    await api(`/api/database/pictures?key=${encodeURIComponent(key)}`, { method: "PUT", body: file, headers: { "Content-Type": "image/jpeg" } });
+  const replacePicture = async (row: Record<string, unknown>, file: File) => {
+    const query = new URLSearchParams({ video_id: String(row.video_id), kind: String(row.kind), frame: String(row.frame) });
+    await api(`/api/database/pictures?${query}`, { method: "PUT", body: file, headers: { "Content-Type": "image/jpeg" } });
     setPictureVersion(Date.now());
     await reload(); onSaved?.();
   };
@@ -345,7 +348,7 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
               {record.picture_url && <img src={`${record.picture_url}${pictureVersion ? `?v=${pictureVersion}` : ""}`} alt={`Frame at ${record.seconds.toFixed(3)} s`} />}
               <div className="small muted">Databases</div>
               <div className="mono small db-path" title={record.databases.main}>{record.databases.main.split("/").pop()}</div>
-              <div className="mono small db-path" title={record.databases.pictures}>{record.databases.pictures.split("/").pop()}</div>
+              <div className="mono small db-path" title={record.databases.media}>{record.databases.media.split("/").pop()}</div>
               <div className="row spread small muted" style={{ marginTop: 6 }}>
                 <span title="Drag a table to reorder the panels">Tables · rows</span>
                 {order.length > 0 && <button className="link small" onClick={() => saveOrder([])} title="The panels in their first order">↺ order</button>}
@@ -383,9 +386,9 @@ export function FrameRecord({ videoId, seconds, onPrevious, onNext, onClose, onS
                         : <div className="small muted">no row</div>)
                         : flatRows(section.rows) ? <>
                           <RowsGrid rows={section.rows} editorsOf={editorsOf(section)} />
-                          {raw && section.table === "pictures" && section.rows.filter((row) => String(row.key).endsWith(".jpg")).map((row) => (
-                            <label key={String(row.key)} className="small db-replace">⬆ Replace the frame's picture (JPEG)
-                              <input type="file" accept="image/jpeg" onChange={(event) => { const file = event.target.files?.[0]; if (file) void replacePicture(String(row.key), file); }} />
+                          {raw && section.table === "pictures" && section.rows.map((row) => (
+                            <label key={`${row.kind}-${row.frame}`} className="small db-replace">⬆ Replace the {row.kind === "thumbnail" ? "video's thumbnail" : "frame's picture"} (JPEG)
+                              <input type="file" accept="image/jpeg" onChange={(event) => { const file = event.target.files?.[0]; if (file) void replacePicture(row, file); }} />
                             </label>
                           ))}
                         </>

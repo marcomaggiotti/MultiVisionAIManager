@@ -44,13 +44,17 @@ def evaluate_keypoints(request: Keypoints) -> dict:
 
 
 @router.get("/api/keypoint-adjustments")
-def list_adjustments(media_key: Annotated[str, Query(min_length=1)], store: Store) -> list[dict]:
-    return [adjustment.as_dict() for adjustment in store.list_adjustments(media_key)]
+def list_adjustments(media_key: Annotated[str, Query(min_length=1)], request: Request) -> list[dict]:
+    """Every correction by hand of this media (an analysed library video's frames', and the
+    adjustments of other media)."""
+    return [adjustment.as_dict() for adjustment in request.app.state.video_analyses.corrections(media_key)]
 
 
 @router.put("/api/keypoint-adjustments")
 def save_adjustment(adjustment_request: AdjustmentRequest, request: Request, store: Store) -> dict:
-    """Save the adjusted keypoints; running live sessions on the same media use them at once."""
+    """Save the corrected keypoints, once: on the frame of an analysed library video (its own
+    keypoints from now on, YOLO's kept beside), else as an adjustment of the media (a picture, a
+    video not analysed yet). Running live sessions on the same media use them at once."""
     adjustment = KeypointAdjustment(
         media_key=adjustment_request.media_key,
         source_time=round(adjustment_request.source_time, 3),
@@ -58,14 +62,12 @@ def save_adjustment(adjustment_request: AdjustmentRequest, request: Request, sto
         box=adjustment_request.box or box_around(adjustment_request.keypoints),
         image=adjustment_request.image.model_dump() if adjustment_request.image else None,
     )
-    store.save_adjustment(adjustment)
+    if not request.app.state.video_analyses.correct(adjustment.media_key, adjustment.source_time, adjustment.keypoints):
+        store.save_adjustment(adjustment)
     for session in request.app.state.live_sessions.values():
         if session.media_key == adjustment.media_key:
             session.add_adjustment(adjustment)
-    evaluation = evaluate_pose(adjustment.keypoints).to_api()
-    # the analysed video (and its keypoint track) shows the corrected frame from now on
-    request.app.state.video_analyses.apply_saved_adjustment(adjustment, evaluation)
-    return {"adjustment": adjustment.as_dict(), "evaluation": evaluation}
+    return {"adjustment": adjustment.as_dict(), "evaluation": evaluate_pose(adjustment.keypoints).to_api()}
 
 
 @router.delete("/api/keypoint-adjustments", status_code=204)
@@ -75,9 +77,10 @@ def delete_adjustment(
     request: Request,
     store: Store,
 ) -> Response:
-    store.delete_adjustment(media_key, source_time)
+    """Undo a correction: the analysed frame gets YOLO's keypoints back, or the adjustment goes."""
+    if not request.app.state.video_analyses.correct(media_key, source_time, None):
+        store.delete_adjustment(media_key, source_time)
     for session in request.app.state.live_sessions.values():
         if session.media_key == media_key:
             session.remove_adjustment(source_time)
-    request.app.state.video_analyses.apply_adjustment(media_key, source_time, None, None, adjusted=False)
     return Response(status_code=204)

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, json } from "../api";
+import { api } from "../api";
 import { KeypointEditor } from "../components/KeypointEditor";
 import { ImageSize, saveAdjustment } from "../live/adjustments";
 import { useLoad } from "../hooks";
@@ -22,13 +22,13 @@ const THUMBNAIL_SIDE = 240;
 const DETAIL_SIDE = 960;
 
 type TrackFrame = {
+  frame: number; // its number in the analysis
   source_time: number;
   keypoints: number[][] | null;
   box: { x1: number; y1: number; x2: number; y2: number } | null;
   image: { width: number; height: number } | null;
   movement: string | null;
   adjusted: boolean;
-  session_id: string | null;
 };
 type VideoWithTrack = LibraryVideo & { keypoint_frames: number };
 
@@ -184,15 +184,14 @@ export function VideoKeypoints({ focus = null }: { focus?: FrameFocus | null }) 
   const analysedSize: ImageSize | null = current?.image ?? (video ? { width: video.width, height: video.height } : null);
   const editorSide = analysedSize ? Math.min(1280, Math.max(analysedSize.width, analysedSize.height)) : DETAIL_SIDE;
 
-  /** The corrected keypoints replace the frame's in the video's track, and become a keypoint
-   * adjustment of that moment (a new live analysis of the video keeps them). */
+  /** The corrected keypoints become the frame's own (YOLO's kept beside them, a new analysis of
+   * the video keeps them). */
   const saveKeypoints = async (keypoints: number[][], image: ImageSize) => {
     if (!video || !current || !frames) return;
     const { adjustment, evaluation } = await saveAdjustment(video.media_key, current.source_time, keypoints, image);
     const corrected: TrackFrame = {
       ...current, keypoints: adjustment.keypoints, box: adjustment.box, image, movement: evaluation.pose?.step ?? null, adjusted: true,
     };
-    await api("/api/keypoint-tracks", json("PUT", { media_key: video.media_key, session_id: current.session_id, frames: [corrected] }));
     setFrames(frames.map((frame, index) => (index === selected ? corrected : frame)));
   };
   /** The clean frame in a module tab (YOLO, CLIP or the VLM), like a live studio snapshot. */

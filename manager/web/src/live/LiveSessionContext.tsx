@@ -8,7 +8,7 @@
 // the frame in its analysis and keypoint track. A camera session is saved when it stops:
 // there is no Save button.
 import { ReactNode, createContext, useContext, useEffect, useRef, useState } from "react";
-import { saveSession, saveTrackFrame } from "./saveSession";
+import { saveSession } from "./saveSession";
 import { FrameResult, Recorded } from "./types";
 import { forgetFrameImages, preloadFrameImages } from "./frameImage";
 import { LibraryVideo, analysedFrameUrl, fetchAnalysis } from "../library/videos";
@@ -152,15 +152,9 @@ function useLiveSessionState() {
     if (wasLive && live.status !== "live" && source === "camera" && live.frames.length) void save();
   }, [live.status]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  /** A frame changed by a keypoint adjustment. For a library video the manager already
-   * replaced it in the analysis and the track; for saved pictures the track follows here. */
-  const updateFrame = (index: number, changes: Partial<FrameResult>) => {
-    live.updateFrame(index, changes);
-    const frame = live.frames[index];
-    if (frame && !libraryVideo && savedRun > 0) {
-      saveTrackFrame(frame).catch((failure) => live.setError(`The adjusted frame was not saved in the video's keypoints: ${failure instanceof Error ? failure.message : String(failure)}`));
-    }
-  };
+  /** A frame changed by a keypoint adjustment (the manager already stored it, once: on the
+   * library video's frame, or as an adjustment of other media). */
+  const updateFrame = (index: number, changes: Partial<FrameResult>) => live.updateFrame(index, changes);
 
   /** The frames shown are saved with their video (a library video's analysis). */
   const analysisSaved = !!libraryVideo && source === "video";

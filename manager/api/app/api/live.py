@@ -7,13 +7,14 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Body, File, HTTPException, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
-from multivision_db import HistoryStore
 
 from app.api.dependencies import HttpClient, Registry, Store, running_yolo_url
+from app.ballet.evaluation import evaluate_pose
 from app.http_errors import describe_http_error
 from app.live import LiveSession, process_frame
 from app.modules import ModuleRegistry
 
+DERIVED = ("angles", "parts", "pose", "held")  # a session frame's: computed when read (keypoints, events)
 router = APIRouter(tags=["live"])
 DEFAULT_DETECTION_CONFIDENCE = 0.3
 
@@ -43,7 +44,6 @@ async def live_websocket(websocket: WebSocket) -> None:
     _live_sessions(app)[session.id] = session
     detection_confidence = DEFAULT_DETECTION_CONFIDENCE
     next_frame_source_time: float | None = None
-    store: HistoryStore = app.state.store
     await websocket.send_json({"type": "hello", "session": session.id})
     if problem := await registry.ensure_running("yolo"):
         await websocket.send_json({"type": "error", "message": f"YOLO module: {problem}"})
@@ -71,7 +71,7 @@ async def live_websocket(websocket: WebSocket) -> None:
                 next_frame_source_time = command.get("source_time")
             elif command.get("type") == "media":
                 media_key = command.get("media_key")
-                adjustments = store.list_adjustments(media_key) if media_key else []
+                adjustments = websocket.app.state.video_analyses.corrections(media_key) if media_key else []
                 session.use_media(media_key, adjustments)
                 await websocket.send_json(
                     {"type": "media", "media_key": media_key, "adjustments": [a.source_time for a in adjustments]}
@@ -115,7 +115,11 @@ async def live_frame(
 
 @router.post("/api/live/sessions")
 def save_session(session: Annotated[dict, Body()], store: Store) -> dict:
-    """Save a session recorded by the studio (counts, events, comments, angle series)."""
+    """Keep a camera session. Each frame's angles, body parts, pose and step held are not stored:
+    they are computed (from its keypoints, from the events) when the session is read."""
+    for point in session.get("series") or []:
+        for derived in DERIVED:
+            point.pop(derived, None)
     return {"id": store.save_session(session, session.get("title"))}
 
 
@@ -126,7 +130,16 @@ def list_sessions(store: Store, limit: int = 50) -> list[dict]:
 
 @router.get("/api/live/sessions/{session_id}")
 def get_session(session_id: str, store: Store) -> dict:
-    return store.get_session(session_id)
+    session = store.get_session(session_id)
+    events = session.get("events") or []
+    for point in session.get("series") or []:
+        t = point.get("t") or 0
+        point["held"] = next((e["step"] for e in events if e["start"] <= t <= e["end"]), None)
+        if point.get("keypoints"):
+            evaluation = evaluate_pose(point["keypoints"]).to_api()
+            point.update(angles=evaluation["angles"], parts=evaluation["parts"],
+                         pose=(evaluation.get("pose") or {}).get("step"))  # fmt: skip
+    return session
 
 
 @router.patch("/api/live/sessions/{session_id}")

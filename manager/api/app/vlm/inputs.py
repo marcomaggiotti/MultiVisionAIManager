@@ -4,7 +4,6 @@ chosen among a video's analysed frames, or pictures."""
 from __future__ import annotations
 
 import io
-import json
 from dataclasses import dataclass, field
 
 from fastapi import UploadFile
@@ -77,20 +76,19 @@ async def pictures_from_uploads(uploads: list[UploadFile]) -> Pictures:
 
 
 def pictures_from_analysis(library: VideoLibrary, analyses, request: AnalysedFramesInput) -> Pictures:
-    """The chosen analysed frames, in time order, from the picture store (``analyses`` is
+    """The chosen analysed frames, in time order, from the media store (``analyses`` is
     the manager's ``VideoAnalyses``)."""
     video = library.get(request.video_id)
-    stored = analyses.result_bytes(video.id)
-    if stored is None:
+    analysis = analyses.document(video.id, evaluations=False)
+    if analysis is None:
         raise InvalidInputError(f"{video.name} is not analysed yet")
-    analysis = json.loads(stored)
     frames = analysis["frames"]
     indices = sorted(set(request.indices))
     if any(index < 0 or index >= len(frames) for index in indices):
         raise InvalidInputError(f"{video.name} has {len(frames)} analysed frames (0 to {len(frames) - 1})")
     jpegs = []
     for index in indices:
-        picture = analyses.frame(video.id, analysis["run"], index)
+        picture = analyses.frame_picture(video.id, frames[index]["index"])
         if picture is None:
             raise InvalidInputError(f"the picture of frame {index} is missing: analyse the video again")
         jpegs.append(picture)

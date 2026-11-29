@@ -167,7 +167,7 @@ export function PoseCard({ frame, vocab }: { frame: Recorded | null; vocab: Voca
   const shown = held ?? ev?.pose?.step ?? null;
   const info = shown && vocab ? vocab.poses[shown] : null;
   return (
-    <Panel letter="D" title="Pose recognition" corner={r ? <span className="pill">{r.latency_ms.total} ms</span> : undefined}>
+    <Panel letter="D" title="Pose recognition" corner={r?.latency_ms ? <span className="pill">{r.latency_ms.total} ms</span> : undefined}>
       <div style={{ position: "absolute", inset: "48px 14px 12px", overflow: "auto" }}>
         {!r ? <div className="muted small">Recognised ballet poses and their corrections appear here.</div> : (
           <>
