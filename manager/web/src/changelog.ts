@@ -4,6 +4,15 @@ export type Release = { version: string; date: string; title: string; changes: s
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.40.0", date: "2026-11-29", title: "🗄 Frame record: move the panels, edit the values",
+    changes: [
+      "Reorder the panels: drag a table in the list on the left or a panel's ⠿ handle, or use ↑ ↓; collapse a panel with ▾. The order and the collapsed panels are kept in this browser (↺ order goes back to the first one).",
+      "Edit the values (✎, then Save or Enter; Ctrl+Enter in a text box; Esc cancels): a video's name and notes, the note at the frame (＋ add one when there is none), a snapshot's notes, a session's title.",
+      "✎ Edit the keypoints: x, y and confidence of the 17 keypoints, saved as a correction of the frame (the analysis, the track and the Analysis tab follow).",
+      "Each edit goes through the app's own rules (a renamed video keeps its keypoints and corrections); ids, times and computed values stay read-only.",
+    ],
+  },
+  {
     version: "0.39.0", date: "2026-11-29", title: "🗄 The data layer in its own repository: multivisiondbmanager",
     changes: [
       "Every save, edit and query of the data now goes through multivision_db, kept in its own repository (github.com/marcomaggiotti/multivisiondbmanager, git submodule in packages/db): every table, the picture store and the frame record. The manager no longer writes SQL.",
