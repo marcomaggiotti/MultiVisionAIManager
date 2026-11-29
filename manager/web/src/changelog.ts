@@ -4,6 +4,14 @@ export type Release = { version: string; date: string; title: string; changes: s
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.41.0", date: "2026-11-29", title: "🔓 Frame record: raw editing of the stored data",
+    changes: [
+      "🔓 Raw editing (a switch in the record's header, off each time it opens): every stored value of every table can be edited (numbers, text, JSON shown unfolded and edited as text, emptied → NULL), written to the database as typed.",
+      "The keys that link the tables (ids, media keys, times) stay locked; a value of the wrong kind is refused (a width must be a number); a warning says what raw edits skip (a video's size or name here does not move its keypoints).",
+      "⬆ Replace the frame's picture with a JPEG (in the picture store); the safe edits (name, notes, keypoints as a correction) keep working as before.",
+    ],
+  },
+  {
     version: "0.40.0", date: "2026-11-29", title: "🗄 Frame record: move the panels, edit the values",
     changes: [
       "Reorder the panels: drag a table in the list on the left or a panel's ⠿ handle, or use ↑ ↓; collapse a panel with ▾. The order and the collapsed panels are kept in this browser (↺ order goes back to the first one).",
